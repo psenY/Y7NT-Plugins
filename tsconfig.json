@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true
+  },
+  "include": ["shared/**/*.ts", "plugins/*/src/**/*.ts"],
+  "exclude": ["node_modules", "**/dist", "release-assets"]
+}

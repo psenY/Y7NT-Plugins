@@ -1,0 +1,19 @@
+node_modules/
+dist/
+release-assets/
+*.log
+*.tsbuildinfo
+.DS_Store
+Thumbs.db
+.env
+.env.*
+!.env.example
+*.tgz
+
+# Never commit native binaries or proprietary dumps
+*.dll
+*.exe
+*.node
+*.so
+*.dylib
+*.asar

@@ -1,0 +1,30 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2023", "DOM"],
+    "types": ["node"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": false,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "forceConsistentCasingInFileNames": true,
+    "declaration": true,
+    "declarationMap": false,
+    "sourceMap": false,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "paths": {
+      "@y7nt/sdk": ["./shared/y7nt-types.ts"],
+      "@y7nt/sdk/main": ["./shared/y7nt-types.ts"],
+      "@y7nt/sdk/preload": ["./shared/y7nt-types.ts"],
+      "@y7nt/sdk/renderer": ["./shared/y7nt-types.ts"],
+      "@y7nt/sdk/native": ["./shared/y7nt-types.ts"],
+      "@y7nt/sdk/schema": ["./shared/y7nt-types.ts"]
+    }
+  }
+}

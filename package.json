@@ -1,0 +1,27 @@
+{
+  "name": "y7nt-plugins",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Official Manifest vNext plugins for Y7NT",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/psenY/Y7NT-Plugins.git"
+  },
+  "homepage": "https://github.com/psenY/Y7NT-Plugins",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node scripts/test.mjs",
+    "verify:registry": "node scripts/verify-registry.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2"
+  }
+}

@@ -1,0 +1,73 @@
+{
+  "manifestVersion": 2,
+  "id": "y7nt-anti-recall",
+  "name": "Y7NT Anti-Recall 防撤回",
+  "version": "0.1.0",
+  "description": "Local-only message anti-recall with bounded O(1) LRU cache, TTL pruning, peer exclusion, optional atomic JSON persistence, and searchable recall history.",
+  "author": "psenY",
+  "license": "MIT",
+  "homepage": "https://github.com/psenY/Y7NT-Plugins",
+  "category": "privacy",
+  "securityProfile": "safe",
+  "replaces": ["anti_recall"],
+  "engines": {
+    "y7nt": ">=0.10.0",
+    "node": ">=22.0.0"
+  },
+  "mode": ["gui"],
+  "platforms": ["win32", "linux", "darwin"],
+  "entry": {
+    "main": "./dist/main.cjs",
+    "preload": "./dist/preload.cjs",
+    "renderer": "./dist/renderer.mjs"
+  },
+  "permissions": [
+    "ipc:observe",
+    "ipc:transform",
+    "fs:plugin-data"
+  ],
+  "configSchema": {
+    "enabled": {
+      "type": "boolean",
+      "title": "启用防撤回",
+      "description": "仅在本地监听入站撤回通知并保留已缓存的消息预览，绝不修改出站协议。",
+      "default": true
+    },
+    "maxCachedMessages": {
+      "type": "integer",
+      "title": "最大缓存消息数",
+      "description": "内存 LRU 缓存上限，超出后自动淘汰最旧消息。",
+      "default": 2000,
+      "minimum": 100,
+      "maximum": 20000
+    },
+    "retentionHours": {
+      "type": "integer",
+      "title": "保留时长（小时）",
+      "description": "缓存消息与撤回记录的 TTL 保留时长（在读写时惰性清理，零定时轮询）。",
+      "default": 72,
+      "minimum": 1,
+      "maximum": 720
+    },
+    "persistLocally": {
+      "type": "boolean",
+      "title": "本地持久化撤回记录",
+      "description": "启用后以防抖原子 JSON 写入插件数据目录；默认关闭，仅保存在内存中。",
+      "default": false
+    },
+    "excludedPeers": {
+      "type": "string",
+      "title": "排除会话列表",
+      "description": "逗号或换行分隔的 peerUid / 群号 / QQ 号。命中后不缓存、不记录撤回也不注入角标。",
+      "default": ""
+    },
+    "badgeText": {
+      "type": "string",
+      "title": "撤回角标文本",
+      "description": "在已撤回消息旁显示的低调灰色提示文字。",
+      "default": "已撤回",
+      "minLength": 1,
+      "maxLength": 32
+    }
+  }
+}

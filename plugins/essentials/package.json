@@ -1,0 +1,11 @@
+{
+  "name": "y7nt-essentials",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Official Y7NT Essentials safe GUI suite",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

@@ -1,0 +1,95 @@
+{
+  "manifestVersion": 2,
+  "id": "y7nt-utilities",
+  "name": "Y7NT Utilities 效率工具箱",
+  "version": "0.1.0",
+  "description": "Official safe on-demand utility suite: 100% local QR code decoding (BarcodeDetector), opt-in on-demand translation (OpenAI-compatible / DeepL / custom HTTPS), and sanitized atomic quick-save for images/stickers. Zero background tasks.",
+  "author": "psenY",
+  "license": "MIT",
+  "homepage": "https://github.com/psenY/Y7NT-Plugins",
+  "category": "utility",
+  "securityProfile": "safe",
+  "replaces": [
+    "qr_code",
+    "deepl_plugin",
+    "translate"
+  ],
+  "engines": {
+    "y7nt": ">=0.10.0",
+    "node": ">=22.0.0"
+  },
+  "mode": [
+    "gui"
+  ],
+  "platforms": [
+    "win32",
+    "linux",
+    "darwin"
+  ],
+  "entry": {
+    "main": "./dist/main.cjs",
+    "preload": "./dist/preload.cjs",
+    "renderer": "./dist/renderer.mjs"
+  },
+  "permissions": [
+    "window:observe",
+    "network:external",
+    "fs:plugin-data"
+  ],
+  "configSchema": {
+    "enableQrDecode": {
+      "type": "boolean",
+      "title": "本地二维码识别",
+      "description": "右键图片时使用 Chromium 原生 BarcodeDetector 在本地离线识别二维码（零网络上传），并在打开链接前严格校验 http/https 协议。",
+      "default": true
+    },
+    "enableTranslate": {
+      "type": "boolean",
+      "title": "按需划词翻译",
+      "description": "默认关闭。启用后仅在用户选中文字并主动点击翻译按钮时请求外部翻译 API（零后台任务）。",
+      "default": false
+    },
+    "translateProvider": {
+      "type": "enum",
+      "title": "翻译服务类型",
+      "description": "选择翻译 API 协议：OpenAI 兼容接口、DeepL 或自定义 JSON 接口。",
+      "enum": [
+        "openai-compatible",
+        "deepl",
+        "custom"
+      ],
+      "default": "openai-compatible"
+    },
+    "translateEndpoint": {
+      "type": "string",
+      "title": "翻译接口地址",
+      "description": "外部翻译 API 地址，强制要求 HTTPS（本地测试允许 http://127.0.0.1 或 http://localhost）。",
+      "default": ""
+    },
+    "translateApiKey": {
+      "type": "string",
+      "title": "翻译 API 密钥",
+      "description": "仅保存在主进程中，永不暴露给渲染进程或写入日志。",
+      "secret": true,
+      "default": ""
+    },
+    "translateModel": {
+      "type": "string",
+      "title": "翻译模型名称",
+      "description": "用于 openai-compatible（或 custom）接口的模型名称。",
+      "default": "gpt-4o-mini"
+    },
+    "targetLang": {
+      "type": "string",
+      "title": "目标语言",
+      "description": "默认翻译目标语言代码（例如 zh-CN、en、ja）。",
+      "default": "zh-CN"
+    },
+    "enableQuickSave": {
+      "type": "boolean",
+      "title": "快捷安全保存",
+      "description": "启用本地图片/表情包安全保存至插件数据目录（文件名净化、扩展名白名单、20 MiB 上限与原子写入）。",
+      "default": true
+    }
+  }
+}

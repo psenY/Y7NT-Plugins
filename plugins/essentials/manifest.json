@@ -1,0 +1,88 @@
+{
+  "manifestVersion": 2,
+  "id": "y7nt-essentials",
+  "name": "Y7NT Essentials 日常增强套件",
+  "version": "0.1.0",
+  "description": "Official safe GUI essentials suite: direct external link unwrapping, window always-on-top toggle, XSS-safe Markdown rendering, optional UI declutter, Demo Privacy blur mode, and quiet update-nag suppression.",
+  "author": "psenY",
+  "license": "MIT",
+  "homepage": "https://github.com/psenY/Y7NT-Plugins",
+  "category": "essentials",
+  "securityProfile": "safe",
+  "replaces": [
+    "lite_tools",
+    "directly_jump",
+    "window_on_top",
+    "kill-update",
+    "markdown_it",
+    "DemoMode"
+  ],
+  "engines": {
+    "y7nt": ">=0.10.0",
+    "node": ">=22.0.0"
+  },
+  "mode": [
+    "gui"
+  ],
+  "platforms": [
+    "win32",
+    "linux",
+    "darwin"
+  ],
+  "entry": {
+    "main": "./dist/main.cjs",
+    "preload": "./dist/preload.cjs",
+    "renderer": "./dist/renderer.mjs"
+  },
+  "permissions": [
+    "ipc:observe",
+    "ipc:transform",
+    "window:observe",
+    "window:control",
+    "fs:plugin-data"
+  ],
+  "configSchema": {
+    "directLink": {
+      "type": "boolean",
+      "title": "直链跳转",
+      "description": "自动解析 QQ 重定向链接并仅允许安全的 http/https 外链跳转，拒绝危险协议。",
+      "default": true
+    },
+    "customBrowserPath": {
+      "type": "string",
+      "title": "自定义浏览器路径",
+      "description": "可选：指定浏览器可执行文件绝对路径（通过 execFile 安全启动，不经过 shell）。留空使用系统默认浏览器。",
+      "default": ""
+    },
+    "windowOnTop": {
+      "type": "boolean",
+      "title": "窗口置顶",
+      "description": "启用当前窗口置顶切换与状态跟踪。",
+      "default": true
+    },
+    "markdownRender": {
+      "type": "boolean",
+      "title": "Markdown 安全渲染",
+      "description": "仅在消息容器启用零依赖、防 XSS 的 Markdown 渲染（标题、粗体/斜体/删除线、行内代码、代码块复制、安全链接、列表、引用）。",
+      "default": true
+    },
+    "uiDeclutter": {
+      "type": "boolean",
+      "title": "界面精简",
+      "description": "使用纯 CSS 隐藏侧边栏冗余角标与干扰横幅。",
+      "default": false
+    },
+    "demoPrivacyMode": {
+      "type": "boolean",
+      "title": "演示隐私模式",
+      "description": "模糊头像与昵称以方便录屏与演示，支持 Ctrl+Shift+P 快速切换。",
+      "default": false
+    },
+    "quietUpdate": {
+      "type": "boolean",
+      "title": "静默更新提示",
+      "description": "仅通过定向 IPC 过滤抑制本地更新弹窗提示（零二进制修改、零通配符拦截）。",
+      "default": true
+    }
+  }
+}

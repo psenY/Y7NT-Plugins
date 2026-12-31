@@ -1,0 +1,11 @@
+{
+  "name": "y7nt-anti-recall",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Official safe local-only anti-recall plugin for Y7NT",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

@@ -1,0 +1,483 @@
+/**
+ * `y7nt-utilities` renderer entrypoint.
+ *
+ * Strictly safe & user-triggered:
+ * - Safe DOM construction only: built exclusively via `createElement` + `textContent`
+ *   (no raw HTML string sinks).
+ * - Zero background tasks, zero periodic timers, zero automatic requests.
+ * - Selection-based floating translate button (only when `enableTranslate === true`).
+ * - Image context menu action for 100% local QR decoding (`BarcodeDetector`) and
+ *   optional canvas-based local quick-save.
+ */
+
+import {
+  DEFAULT_UTILITIES_CONFIG,
+  type PublicUtilitiesConfig,
+  redactConfigForRenderer,
+} from "./config";
+import { type QrGlobalLike, decodeQrLocal } from "./qr";
+import type { UtilitiesPreloadBridge } from "./preload";
+
+export interface UtilitiesRendererHandle {
+  dispose(): void;
+}
+
+interface RendererMountDeps {
+  bridge?: UtilitiesPreloadBridge;
+  doc?: Document;
+  win?: Window;
+  qrEnv?: QrGlobalLike;
+}
+
+const ROOT_ATTR = "data-y7nt-utilities-ui";
+
+function getGlobalBridge(): UtilitiesPreloadBridge | undefined {
+  if (typeof window === "undefined") {
+    return undefined;
+  }
+  const holder = window as unknown as { y7ntUtilities?: UtilitiesPreloadBridge };
+  return holder.y7ntUtilities;
+}
+
+function clampPosition(
+  x: number,
+  y: number,
+  viewportW: number,
+  viewportH: number,
+  pad = 12,
+): { left: string; top: string } {
+  const safeX = Math.max(pad, Math.min(x, Math.max(pad, viewportW - 220)));
+  const safeY = Math.max(pad, Math.min(y, Math.max(pad, viewportH - 160)));
+  return { left: `${Math.round(safeX)}px`, top: `${Math.round(safeY)}px` };
+}
+
+function applyPanelStyle(el: HTMLElement, left: string, top: string): void {
+  el.style.position = "fixed";
+  el.style.left = left;
+  el.style.top = top;
+  el.style.zIndex = "2147483000";
+  el.style.background = "#1e2028";
+  el.style.color = "#f2f4f8";
+  el.style.border = "1px solid rgba(255,255,255,0.16)";
+  el.style.borderRadius = "8px";
+  el.style.padding = "8px 10px";
+  el.style.boxShadow = "0 8px 24px rgba(0,0,0,0.35)";
+  el.style.fontFamily = "system-ui, -apple-system, sans-serif";
+  el.style.fontSize = "12px";
+  el.style.lineHeight = "1.45";
+  el.style.maxWidth = "320px";
+  el.style.wordBreak = "break-word";
+}
+
+function createActionButton(doc: Document, label: string): HTMLButtonElement {
+  const btn = doc.createElement("button");
+  btn.type = "button";
+  btn.textContent = label;
+  btn.style.cursor = "pointer";
+  btn.style.border = "1px solid rgba(255,255,255,0.2)";
+  btn.style.background = "#2d3242";
+  btn.style.color = "#f2f4f8";
+  btn.style.borderRadius = "6px";
+  btn.style.padding = "4px 8px";
+  btn.style.fontSize = "12px";
+  btn.style.marginRight = "6px";
+  btn.style.marginTop = "4px";
+  return btn;
+}
+
+function deriveImageFilename(img: HTMLImageElement): string {
+  const raw = img.currentSrc || img.src || "";
+  if (raw.startsWith("data:") || raw.startsWith("blob:")) {
+    return `y7nt-image-${Date.now()}.png`;
+  }
+  try {
+    const parsed = new URL(raw);
+    const tail = parsed.pathname.split("/").filter((s) => s.length > 0).pop() ?? "";
+    if (tail.length > 0) {
+      return tail;
+    }
+  } catch {
+    // Fall back to timestamped PNG name.
+  }
+  return `y7nt-image-${Date.now()}.png`;
+}
+
+async function extractImagePngBytes(
+  doc: Document,
+  img: HTMLImageElement,
+): Promise<{ ok: true; bytes: Uint8Array } | { ok: false; message: string }> {
+  const width = img.naturalWidth || img.width;
+  const height = img.naturalHeight || img.height;
+  if (width <= 0 || height <= 0) {
+    return { ok: false, message: "图片尚未加载完成，无法保存。" };
+  }
+
+  const canvas = doc.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx2d = canvas.getContext("2d");
+  if (!ctx2d) {
+    return { ok: false, message: "当前环境不支持本地 Canvas 导出。" };
+  }
+
+  try {
+    ctx2d.drawImage(img, 0, 0, width, height);
+    const blob = await new Promise<Blob | null>((resolve) => {
+      canvas.toBlob((result) => resolve(result), "image/png");
+    });
+    if (!blob) {
+      return { ok: false, message: "无法导出图片数据。" };
+    }
+    const arrayBuffer = await blob.arrayBuffer();
+    return { ok: true, bytes: new Uint8Array(arrayBuffer) };
+  } catch {
+    return { ok: false, message: "跨域图片受浏览器安全策略限制，无法本地导出。" };
+  }
+}
+
+export function mountUtilitiesRenderer(
+  deps: RendererMountDeps = {},
+): UtilitiesRendererHandle {
+  const doc = deps.doc ?? (typeof document !== "undefined" ? document : undefined);
+  const win = deps.win ?? (typeof window !== "undefined" ? window : undefined);
+  const bridge = deps.bridge ?? getGlobalBridge();
+
+  if (!doc || !win) {
+    return { dispose: () => undefined };
+  }
+
+  let config: PublicUtilitiesConfig = redactConfigForRenderer(DEFAULT_UTILITIES_CONFIG);
+  let activeOverlay: HTMLElement | undefined;
+  let disposed = false;
+
+  const removeOverlay = (): void => {
+    if (activeOverlay) {
+      activeOverlay.remove();
+      activeOverlay = undefined;
+    }
+  };
+
+  const isInsideOverlay = (target: EventTarget | null): boolean => {
+    if (!activeOverlay || !target) {
+      return false;
+    }
+    return activeOverlay.contains(target as Node);
+  };
+
+  const copyTextSafe = async (text: string, feedbackBtn: HTMLButtonElement): Promise<void> => {
+    try {
+      if (win.navigator?.clipboard && typeof win.navigator.clipboard.writeText === "function") {
+        await win.navigator.clipboard.writeText(text);
+        feedbackBtn.textContent = "已复制";
+      } else {
+        feedbackBtn.textContent = "剪贴板不可用";
+      }
+    } catch {
+      feedbackBtn.textContent = "复制失败";
+    }
+  };
+
+  const showResultPopover = (
+    x: number,
+    y: number,
+    title: string,
+    bodyText: string,
+    extraActions: HTMLElement[] = [],
+  ): void => {
+    removeOverlay();
+    const pos = clampPosition(x, y, win.innerWidth || 1024, win.innerHeight || 768);
+    const panel = doc.createElement("div");
+    panel.setAttribute(ROOT_ATTR, "popover");
+    applyPanelStyle(panel, pos.left, pos.top);
+
+    const header = doc.createElement("div");
+    header.textContent = title;
+    header.style.fontWeight = "600";
+    header.style.marginBottom = "4px";
+    panel.appendChild(header);
+
+    const content = doc.createElement("div");
+    content.textContent = bodyText;
+    content.style.whiteSpace = "pre-wrap";
+    content.style.marginBottom = "6px";
+    panel.appendChild(content);
+
+    const actions = doc.createElement("div");
+    for (const action of extraActions) {
+      actions.appendChild(action);
+    }
+
+    const closeBtn = createActionButton(doc, "关闭");
+    closeBtn.addEventListener("click", () => removeOverlay());
+    actions.appendChild(closeBtn);
+
+    panel.appendChild(actions);
+    doc.body.appendChild(panel);
+    activeOverlay = panel;
+  };
+
+  const showSelectionTranslateButton = (selectedText: string, x: number, y: number): void => {
+    if (!config.enableTranslate || !bridge) {
+      return;
+    }
+    removeOverlay();
+    const pos = clampPosition(x, y, win.innerWidth || 1024, win.innerHeight || 768);
+    const wrap = doc.createElement("div");
+    wrap.setAttribute(ROOT_ATTR, "selection");
+    applyPanelStyle(wrap, pos.left, pos.top);
+    wrap.style.padding = "4px";
+
+    const btn = createActionButton(doc, "翻译");
+    btn.style.marginTop = "0";
+    btn.style.marginRight = "0";
+    btn.addEventListener("click", () => {
+      btn.disabled = true;
+      btn.textContent = "翻译中...";
+      void bridge.translate(selectedText).then((result) => {
+        if (disposed) {
+          return;
+        }
+        if (result.ok) {
+          const copyBtn = createActionButton(doc, "复制");
+          copyBtn.addEventListener("click", () => {
+            void copyTextSafe(result.translatedText, copyBtn);
+          });
+          showResultPopover(
+            x,
+            y,
+            `翻译结果 (${result.provider} → ${result.targetLang})`,
+            result.translatedText,
+            [copyBtn],
+          );
+        } else {
+          showResultPopover(x, y, "翻译失败", result.message);
+        }
+      });
+    });
+
+    wrap.appendChild(btn);
+    doc.body.appendChild(wrap);
+    activeOverlay = wrap;
+  };
+
+  const handleImageQrDecode = async (img: HTMLImageElement, x: number, y: number): Promise<void> => {
+    const result = await decodeQrLocal(img, {
+      enabled: config.enableQrDecode,
+      env: deps.qrEnv,
+    });
+    if (disposed) {
+      return;
+    }
+    if (!result.ok) {
+      showResultPopover(x, y, "本地二维码识别", result.message);
+      return;
+    }
+    if (!result.found || result.results.length === 0) {
+      showResultPopover(x, y, "本地二维码识别", "未在图片中检测到二维码。");
+      return;
+    }
+
+    const first = result.results[0];
+    if (!first) {
+      return;
+    }
+    const extraActions: HTMLElement[] = [];
+
+    if (first.isSafeUrl && first.safeUrl && bridge) {
+      const openBtn = createActionButton(doc, "安全打开链接");
+      openBtn.addEventListener("click", () => {
+        void bridge.openQrUrl(first.safeUrl!).then((openRes) => {
+          if (!openRes.ok && !disposed) {
+            showResultPopover(x, y, "打开链接已阻止", openRes.reason);
+          } else {
+            removeOverlay();
+          }
+        });
+      });
+      extraActions.push(openBtn);
+    }
+
+    const copyBtn = createActionButton(doc, "复制内容");
+    copyBtn.addEventListener("click", () => {
+      void copyTextSafe(first.rawValue, copyBtn);
+    });
+    extraActions.push(copyBtn);
+
+    const bodyText =
+      first.isUrlLike && !first.isSafeUrl
+        ? `${first.rawValue}\n\n[安全提示] 已拦截不安全协议 (${first.blockedReason ?? "unsafe-url"})，禁止直接打开。`
+        : first.rawValue;
+
+    showResultPopover(x, y, "本地二维码识别结果", bodyText, extraActions);
+  };
+
+  const handleImageQuickSave = async (img: HTMLImageElement, x: number, y: number): Promise<void> => {
+    if (!bridge) {
+      showResultPopover(x, y, "快捷保存", "主进程桥接不可用。");
+      return;
+    }
+    const extracted = await extractImagePngBytes(doc, img);
+    if (disposed) {
+      return;
+    }
+    if (!extracted.ok) {
+      showResultPopover(x, y, "快捷保存", extracted.message);
+      return;
+    }
+    const res = await bridge.quickSave({
+      filename: deriveImageFilename(img),
+      data: extracted.bytes,
+      fallbackExt: ".png",
+    });
+    if (disposed) {
+      return;
+    }
+    if (res.ok) {
+      showResultPopover(x, y, "快捷保存成功", `已保存：${res.filename} (${res.sizeBytes} bytes)`);
+    } else {
+      showResultPopover(x, y, "快捷保存失败", res.message);
+    }
+  };
+
+  const onSelectionTrigger = (event: MouseEvent | KeyboardEvent): void => {
+    if (disposed || !config.enableTranslate || isInsideOverlay(event.target)) {
+      return;
+    }
+    const sel = win.getSelection?.();
+    const text = sel ? sel.toString().trim() : "";
+    if (text.length === 0) {
+      return;
+    }
+    let x = 24;
+    let y = 24;
+    if (event instanceof MouseEvent) {
+      x = event.clientX + 10;
+      y = event.clientY + 12;
+    } else if (sel && sel.rangeCount > 0) {
+      const rect = sel.getRangeAt(0).getBoundingClientRect();
+      x = rect.right + 8;
+      y = rect.bottom + 8;
+    }
+    showSelectionTranslateButton(text, x, y);
+  };
+
+  const onContextMenu = (event: MouseEvent): void => {
+    if (disposed || isInsideOverlay(event.target)) {
+      return;
+    }
+    if (!config.enableQrDecode && !config.enableQuickSave) {
+      return;
+    }
+    const target = event.target;
+    if (!(target instanceof HTMLImageElement)) {
+      return;
+    }
+    const x = event.clientX + 10;
+    const y = event.clientY + 10;
+    removeOverlay();
+    const pos = clampPosition(x, y, win.innerWidth || 1024, win.innerHeight || 768);
+    const menu = doc.createElement("div");
+    menu.setAttribute(ROOT_ATTR, "image-menu");
+    applyPanelStyle(menu, pos.left, pos.top);
+    menu.style.padding = "6px";
+
+    if (config.enableQrDecode) {
+      const qrBtn = createActionButton(doc, "本地识别二维码");
+      qrBtn.style.marginTop = "0";
+      qrBtn.addEventListener("click", () => {
+        void handleImageQrDecode(target, x, y);
+      });
+      menu.appendChild(qrBtn);
+    }
+
+    if (config.enableQuickSave) {
+      const saveBtn = createActionButton(doc, "快捷保存");
+      saveBtn.style.marginTop = "0";
+      saveBtn.style.marginRight = "0";
+      saveBtn.addEventListener("click", () => {
+        void handleImageQuickSave(target, x, y);
+      });
+      menu.appendChild(saveBtn);
+    }
+
+    doc.body.appendChild(menu);
+    activeOverlay = menu;
+  };
+
+  const onMouseDown = (event: MouseEvent): void => {
+    if (!isInsideOverlay(event.target)) {
+      removeOverlay();
+    }
+  };
+
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.key === "Escape") {
+      removeOverlay();
+    }
+  };
+
+  const onScroll = (): void => {
+    removeOverlay();
+  };
+
+  doc.addEventListener("mouseup", onSelectionTrigger);
+  doc.addEventListener("keyup", onSelectionTrigger);
+  doc.addEventListener("contextmenu", onContextMenu);
+  doc.addEventListener("mousedown", onMouseDown);
+  doc.addEventListener("keydown", onKeyDown);
+  win.addEventListener("scroll", onScroll, { passive: true });
+
+  let offConfigUpdated: (() => void) | undefined;
+  if (bridge) {
+    void bridge.getConfig().then((initial) => {
+      if (!disposed) {
+        config = initial;
+      }
+    });
+    offConfigUpdated = bridge.onConfigUpdated((next) => {
+      if (!disposed) {
+        config = next;
+        if (!next.enableTranslate && activeOverlay?.getAttribute(ROOT_ATTR) === "selection") {
+          removeOverlay();
+        }
+      }
+    });
+  }
+
+  return {
+    dispose: () => {
+      if (disposed) {
+        return;
+      }
+      disposed = true;
+      removeOverlay();
+      doc.removeEventListener("mouseup", onSelectionTrigger);
+      doc.removeEventListener("keyup", onSelectionTrigger);
+      doc.removeEventListener("contextmenu", onContextMenu);
+      doc.removeEventListener("mousedown", onMouseDown);
+      doc.removeEventListener("keydown", onKeyDown);
+      win.removeEventListener("scroll", onScroll);
+      if (offConfigUpdated) {
+        offConfigUpdated();
+      }
+    },
+  };
+}
+
+let activeRenderer: UtilitiesRendererHandle | undefined;
+
+export function activate(): void {
+  if (activeRenderer) {
+    activeRenderer.dispose();
+    activeRenderer = undefined;
+  }
+  activeRenderer = mountUtilitiesRenderer();
+}
+
+export function deactivate(): void {
+  const handle = activeRenderer;
+  activeRenderer = undefined;
+  if (handle) {
+    handle.dispose();
+  }
+}

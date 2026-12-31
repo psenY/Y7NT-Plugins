@@ -1,0 +1,61 @@
+{
+  "manifestVersion": 2,
+  "id": "y7nt-devtools",
+  "name": "Y7NT DevTools 调试与性能面板",
+  "version": "0.1.0",
+  "description": "Tier 0 SAFE on-demand scoped IPC sniffer, performance waterfall viewer, and strictly redacted diagnostic exporter for Y7NT.",
+  "author": "Y7NT Contributors",
+  "license": "MIT",
+  "homepage": "https://github.com/psenY/Y7NT-Plugins",
+  "category": "devtools",
+  "securityProfile": "safe",
+  "replaces": [
+    "chii_devtools",
+    "ll-perf-probe"
+  ],
+  "engines": {
+    "y7nt": ">=0.10.0",
+    "node": ">=22.0.0"
+  },
+  "mode": [
+    "gui"
+  ],
+  "platforms": [
+    "win32",
+    "linux",
+    "darwin"
+  ],
+  "entry": {
+    "main": "./dist/main.cjs",
+    "preload": "./dist/preload.cjs",
+    "renderer": "./dist/renderer.mjs"
+  },
+  "permissions": [
+    "ipc:observe",
+    "window:observe",
+    "fs:plugin-data"
+  ],
+  "configSchema": {
+    "maxEntries": {
+      "type": "integer",
+      "title": "环形缓冲区上限 (Max Entries)",
+      "description": "IPC 抓取环形缓冲区的最大记录条数（O(1) 覆盖最旧记录），范围 50-5000",
+      "default": 500,
+      "minimum": 50,
+      "maximum": 5000
+    },
+    "redactSecrets": {
+      "type": "boolean",
+      "title": "自动脱敏敏感信息 (Redact Secrets)",
+      "description": "在存储与展示前递归脱敏 Bearer Token、密钥、Cookie、UIN/UID 与账号字段（诊断导出始终强制脱敏）",
+      "default": true
+    },
+    "defaultChannelFilter": {
+      "type": "string",
+      "title": "默认通道过滤词 (Default Channel Filter)",
+      "description": "面板打开时预填的默认 IPC 通道前缀或命令名（留空时需手动输入后才可开启监听）",
+      "default": "",
+      "maxLength": 256
+    }
+  }
+}

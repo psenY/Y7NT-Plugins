@@ -1,0 +1,143 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-31T10:41:04.782Z",
+  "releaseBaseUrl": "https://github.com/psenY/Y7NT-Plugins/releases/download/v0.1.0",
+  "plugins": [
+    {
+      "id": "y7nt-anti-recall",
+      "name": "Y7NT Anti-Recall 防撤回",
+      "version": "0.1.0",
+      "description": "Local-only message anti-recall with bounded O(1) LRU cache, TTL pruning, peer exclusion, optional atomic JSON persistence, and searchable recall history.",
+      "category": "privacy",
+      "securityProfile": "safe",
+      "tier": "elevated",
+      "permissions": [
+        "ipc:observe",
+        "ipc:transform",
+        "fs:plugin-data"
+      ],
+      "replaces": [
+        "anti_recall"
+      ],
+      "zipUrl": "https://github.com/psenY/Y7NT-Plugins/releases/download/v0.1.0/y7nt-anti-recall-0.1.0.zip",
+      "sha256": "92db004a4960372547a42aaecebd1788177eb271f59bc04f9183b2be7382f6fa",
+      "sizeBytes": 56512
+    },
+    {
+      "id": "y7nt-bot-onebot11",
+      "name": "OneBot v11",
+      "version": "0.1.0",
+      "description": "Y7NT 首选官方 OneBot v11 协议插件，内置 HTTP API、正向 WebSocket、反向 WebSocket 与 HMAC-SHA1 Webhook（MIT 洁净室实现）。Primary official OneBot v11 Bot protocol plugin for Y7NT with HTTP, Forward WS, Reverse WS, and HMAC Webhook transports.",
+      "category": "bot",
+      "securityProfile": "bot",
+      "tier": "kernel",
+      "permissions": [
+        "native:read",
+        "native:listener",
+        "native:service",
+        "router:http",
+        "router:ws",
+        "network:external",
+        "storage:account"
+      ],
+      "replaces": [
+        "OneBotApi-JS"
+      ],
+      "zipUrl": "https://github.com/psenY/Y7NT-Plugins/releases/download/v0.1.0/y7nt-bot-onebot11-0.1.0.zip",
+      "sha256": "2ec9f88a47ad55aaac97f92a3d359d010801c8ebde999d5a4d2489d814751607",
+      "sizeBytes": 104483
+    },
+    {
+      "id": "y7nt-devtools",
+      "name": "Y7NT DevTools 调试与性能面板",
+      "version": "0.1.0",
+      "description": "Tier 0 SAFE on-demand scoped IPC sniffer, performance waterfall viewer, and strictly redacted diagnostic exporter for Y7NT.",
+      "category": "devtools",
+      "securityProfile": "safe",
+      "tier": "safe",
+      "permissions": [
+        "ipc:observe",
+        "window:observe",
+        "fs:plugin-data"
+      ],
+      "replaces": [
+        "chii_devtools",
+        "ll-perf-probe"
+      ],
+      "zipUrl": "https://github.com/psenY/Y7NT-Plugins/releases/download/v0.1.0/y7nt-devtools-0.1.0.zip",
+      "sha256": "3b33a91e6d045b1c12583704ee94410a37c5942c295abb35e293f03015d18509",
+      "sizeBytes": 74040
+    },
+    {
+      "id": "y7nt-essentials",
+      "name": "Y7NT Essentials 日常增强套件",
+      "version": "0.1.0",
+      "description": "Official safe GUI essentials suite: direct external link unwrapping, window always-on-top toggle, XSS-safe Markdown rendering, optional UI declutter, Demo Privacy blur mode, and quiet update-nag suppression.",
+      "category": "essentials",
+      "securityProfile": "safe",
+      "tier": "elevated",
+      "permissions": [
+        "ipc:observe",
+        "ipc:transform",
+        "window:observe",
+        "window:control",
+        "fs:plugin-data"
+      ],
+      "replaces": [
+        "lite_tools",
+        "directly_jump",
+        "window_on_top",
+        "kill-update",
+        "markdown_it",
+        "DemoMode"
+      ],
+      "zipUrl": "https://github.com/psenY/Y7NT-Plugins/releases/download/v0.1.0/y7nt-essentials-0.1.0.zip",
+      "sha256": "632c0a0a0097ed2ac4bad481b0e514fc7b63c5e8d843ceec85d0a98eb7245986",
+      "sizeBytes": 62391
+    },
+    {
+      "id": "y7nt-style-studio",
+      "name": "Y7NT Style Studio 样式工坊",
+      "version": "0.1.0",
+      "description": "Tier 0 SAFE CSS snippet, typography, accent color, and local wallpaper studio for QQNT with hot reload and emergency reset.",
+      "category": "theme",
+      "securityProfile": "safe",
+      "tier": "safe",
+      "permissions": [
+        "fs:plugin-data",
+        "window:observe"
+      ],
+      "replaces": [
+        "transitio",
+        "background_plugin",
+        "telegram_theme",
+        "mspring_theme"
+      ],
+      "zipUrl": "https://github.com/psenY/Y7NT-Plugins/releases/download/v0.1.0/y7nt-style-studio-0.1.0.zip",
+      "sha256": "6add1ebfd92e1fb96dd2badd0e2b074f51a1a0ada6b29776725c2967e77f1652",
+      "sizeBytes": 71803
+    },
+    {
+      "id": "y7nt-utilities",
+      "name": "Y7NT Utilities 效率工具箱",
+      "version": "0.1.0",
+      "description": "Official safe on-demand utility suite: 100% local QR code decoding (BarcodeDetector), opt-in on-demand translation (OpenAI-compatible / DeepL / custom HTTPS), and sanitized atomic quick-save for images/stickers. Zero background tasks.",
+      "category": "utility",
+      "securityProfile": "safe",
+      "tier": "elevated",
+      "permissions": [
+        "window:observe",
+        "network:external",
+        "fs:plugin-data"
+      ],
+      "replaces": [
+        "qr_code",
+        "deepl_plugin",
+        "translate"
+      ],
+      "zipUrl": "https://github.com/psenY/Y7NT-Plugins/releases/download/v0.1.0/y7nt-utilities-0.1.0.zip",
+      "sha256": "b08221cd1693678f4c50e25cfe69323029e1ca06bb2746062bb52f970bd960b3",
+      "sizeBytes": 63496
+    }
+  ]
+}

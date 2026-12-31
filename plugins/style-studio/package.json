@@ -1,0 +1,11 @@
+{
+  "name": "y7nt-style-studio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Official Tier 0 SAFE CSS snippet and theme studio plugin for Y7NT",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}
