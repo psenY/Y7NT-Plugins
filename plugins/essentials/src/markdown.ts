@@ -509,6 +509,7 @@ function appendInlineNodes(
 
 export interface RenderMarkdownOptions {
   copyText?: (text: string) => Promise<void> | void;
+  pendingTimers?: Set<ReturnType<typeof setTimeout>>;
 }
 
 function appendBlockNodes(
@@ -545,8 +546,10 @@ function appendBlockNodes(
             .then(() => {
               btn.textContent = "已复制";
               const timer = setTimeout(() => {
+                options.pendingTimers?.delete(timer);
                 btn.textContent = "复制";
               }, 1200);
+              options.pendingTimers?.add(timer);
               if (typeof timer === "object" && timer !== null && "unref" in timer) {
                 (timer as { unref?: () => void }).unref?.();
               }
@@ -659,7 +662,8 @@ export function attachMarkdownObserver(
     doc.head.appendChild(styleEl);
   }
 
-  const renderOptions: RenderMarkdownOptions = { copyText: deps.copyText };
+  const pendingTimers = new Set<ReturnType<typeof setTimeout>>();
+  const renderOptions: RenderMarkdownOptions = { copyText: deps.copyText, pendingTimers };
   const processElement = (el: Element): void => {
     if (el.getAttribute(MARKDOWN_RENDERED_ATTR) === "1") {
       return;
@@ -718,6 +722,10 @@ export function attachMarkdownObserver(
   return () => {
     observer?.disconnect();
     observer = undefined;
+    for (const timer of pendingTimers) {
+      clearTimeout(timer);
+    }
+    pendingTimers.clear();
     if (styleEl && styleEl.parentNode) {
       styleEl.parentNode.removeChild(styleEl);
     }

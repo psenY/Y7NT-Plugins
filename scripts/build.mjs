@@ -24,7 +24,16 @@ const PLUGINS_DIR = join(ROOT, "plugins");
 const RELEASE_ASSETS_DIR = join(ROOT, "release-assets");
 const REGISTRY_PATH = join(ROOT, "registry.json");
 
-const DEFAULT_RELEASE_TAG = "v0.2.0";
+const ROOT_PKG_PATH = join(ROOT, "package.json");
+const DEFAULT_RELEASE_TAG = (() => {
+  if (existsSync(ROOT_PKG_PATH)) {
+    const pkg = JSON.parse(readFileSync(ROOT_PKG_PATH, "utf8"));
+    if (typeof pkg.version === "string" && pkg.version.trim().length > 0) {
+      return `v${pkg.version.trim()}`;
+    }
+  }
+  return "v0.0.0";
+})();
 const REPO_RELEASE_BASE = "https://github.com/psenY/Y7NT-Plugins/releases/download";
 
 const ID_RE = /^[a-z0-9][a-z0-9._-]{0,127}$/;

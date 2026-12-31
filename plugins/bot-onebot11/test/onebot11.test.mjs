@@ -602,8 +602,8 @@ test("All 40 OneBot v11 actions: happy path, origin:'bot', 1400, 1404, 1501", as
     ["send_group_msg", { group_id: 88888, message: [{ type: "text", data: { text: "yo" } }] }],
     ["send_msg", { message_type: "group", group_id: 88888, message: "hi" }],
     ["delete_msg", { message_id: "9007199254740993123" }],
-    ["get_msg", { message_id: "12345" }],
-    ["get_forward_msg", { id: "res_1" }],
+    ["get_msg", { message_id: "12345", group_id: 88888 }],
+    ["get_forward_msg", { id: "res_1", group_id: 88888 }],
     ["send_like", { user_id: 20002, times: 5 }],
     ["set_group_kick", { group_id: 88888, user_id: 20002 }],
     ["set_group_ban", { group_id: 88888, user_id: 20002, duration: 60 }],
@@ -1036,4 +1036,197 @@ test("activate() wires config.onChange dynamic reload and clean teardown", async
   await mock.runEffects();
   assert.equal(mock.wsRoutes.size, 0);
   assert.equal(mock.hub.getSubscriberCount(), 0);
+});
+
+test("Wave 2 fixes: getBuddyListV2 fallback, UixConvert, non-zero native result, peer resolution, revokeElement, logout clear, HTTP 400, reverse WS backpressure", async () => {
+  const buddyCalls = [];
+  const uixCalls = [];
+  const msgCalls = [];
+  const mock = createMockContext({
+    config: { enableHttp: true, enableWs: true, accessToken: "" },
+    services: {
+      NodeIKernelBuddyService: {
+        getBuddyList: async (noCache) => {
+          buddyCalls.push({ m: "getBuddyList", args: [noCache] });
+          return { result: 0, errMsg: "" }; // missing list key -> must fallback to V2
+        },
+        getBuddyListV2: async (...args) => {
+          buddyCalls.push({ m: "getBuddyListV2", args });
+          return {
+            result: 0,
+            categoryList: [{ buddyList: [{ uid: "u_alice", nick: "Alice", remark: "A" }] }],
+          };
+        },
+      },
+      UixConvert: {
+        getUid: async (uins) => {
+          uixCalls.push({ m: "getUid", uins });
+          return new Map([["555001", "u_555001"]]);
+        },
+        getUin: async (uids) => {
+          uixCalls.push({ m: "getUin", uids });
+          return { uinInfo: new Map([["u_alice", "888001"]]) };
+        },
+      },
+      NodeIKernelMsgService: {
+        sendMsg: async (_id, peer) => {
+          msgCalls.push(peer);
+          if (peer.peerUid === "u_fail") {
+            return { result: 1001, errMsg: "permission denied" };
+          }
+          return { result: 0, msgId: "9001" };
+        },
+        recallMsg: async (peer, ids) => {
+          msgCalls.push({ recallPeer: peer, ids });
+          return { result: 0 };
+        },
+      },
+    },
+  });
+
+  const cache = new onebot.PeerIdCache();
+  const dispatcher = new onebot.ActionDispatcher({
+    ctx: mock.ctx,
+    cache,
+    getConfig: () => mock.ctx.config.get(),
+    getSelfInfo: () => ({ userId: 10001, nickname: "Bot" }),
+    version: "0.2.0",
+  });
+
+  // 1. get_friend_list falls back from 1-arg getBuddyList to 3-arg getBuddyListV2 and resolves UIN via UixConvert
+  const friendsRes = await dispatcher.dispatch("get_friend_list", { no_cache: true });
+  assert.equal(friendsRes.status, "ok");
+  assert.deepEqual(buddyCalls[0], { m: "getBuddyList", args: [true] });
+  assert.deepEqual(buddyCalls[1], { m: "getBuddyListV2", args: [true, 0, ""] });
+  assert.equal(friendsRes.data.length, 1);
+  assert.equal(friendsRes.data[0].user_id, 888001);
+  assert.equal(cache.getUid("888001"), "u_alice");
+
+  // 2. C2C send_private_msg resolves UID via UixConvert.getUid
+  const sendRes = await dispatcher.dispatch("send_private_msg", { user_id: 555001, message: "hi" });
+  assert.equal(sendRes.status, "ok");
+  assert.equal(msgCalls[0].peerUid, "u_555001");
+
+  // 3. Non-zero native { result } fails with retcode 1200
+  cache.set(555002, "u_fail");
+  const failRes = await dispatcher.dispatch("send_private_msg", { user_id: 555002, message: "nope" });
+  assert.equal(failRes.status, "failed");
+  assert.equal(failRes.retcode, 1200);
+  assert.match(failRes.message, /permission denied/);
+
+  // 4. delete_msg / get_msg / get_forward_msg return 1404 when peer unresolvable, and accept group_id
+  const unresolvableDel = await dispatcher.dispatch("delete_msg", { message_id: "unknown-1" });
+  assert.equal(unresolvableDel.retcode, 1404);
+  const unresolvableGet = await dispatcher.dispatch("get_msg", { message_id: "unknown-2" });
+  assert.equal(unresolvableGet.retcode, 1404);
+  const unresolvableFwd = await dispatcher.dispatch("get_forward_msg", { id: "unknown-3" });
+  assert.equal(unresolvableFwd.retcode, 1404);
+
+  const okDel = await dispatcher.dispatch("delete_msg", { message_id: "unknown-1", group_id: 123456 });
+  assert.equal(okDel.status, "ok");
+  assert.deepEqual(msgCalls[msgCalls.length - 1].recallPeer, { chatType: 2, peerUid: "123456", guildId: "" });
+
+  // 5. Recall detection handles grayTipElement.revokeElement & msgType 5 / subMsgType 12
+  const events = new onebot.EventEngine({
+    ctx: mock.ctx,
+    cache,
+    getConfig: () => mock.ctx.config.get(),
+    getSelfInfo: () => ({ userId: 10001, nickname: "Bot" }),
+  });
+  const captured = [];
+  events.subscribe((ev) => captured.push(ev));
+  events.start();
+  cache.set(777, "u_op");
+  mock.hub.dispatch(
+    "NodeIKernelMsgService",
+    "onMsgInfoListUpdate",
+    [[
+      {
+        chatType: 2,
+        groupCode: "666",
+        msgType: 5,
+        subMsgType: 12,
+        elements: [
+          {
+            grayTipElement: {
+              revokeElement: {
+                origMsgId: "424242",
+                operatorUid: "u_op",
+                origMsgSenderUid: "u_alice",
+              },
+            },
+          },
+        ],
+      },
+    ]],
+    "kernel",
+  );
+  const recallEv = captured.find((e) => e.post_type === "notice" && e.notice_type === "group_recall");
+  assert.ok(recallEv, "Expected group_recall notice from revokeElement");
+  assert.equal(recallEv.message_id, 424242);
+  assert.equal(recallEv.operator_id, 777);
+  assert.equal(recallEv.user_id, 888001);
+
+  // 6. onLogout clears PeerIdCache & dedup
+  assert.ok(cache.size > 0);
+  mock.emitLifecycle("onLogout", {});
+  assert.equal(cache.size, 0);
+  assert.equal(cache.messageCount, 0);
+
+  // 7. Empty accessToken logs warning, HTTP missing action returns 400, WS disposers cleaned on closeForwardClients
+  const warnings = [];
+  const origWarn = mock.ctx.logger.warn;
+  mock.ctx.logger.warn = (msg, meta) => warnings.push({ msg, meta });
+  let disposedCount = 0;
+  const mockConn = createMockWsConn({ id: "leak-check", headers: {} });
+  const origOnMessage = mockConn.onMessage;
+  mockConn.onMessage = (fn) => {
+    const off = origOnMessage(fn);
+    return () => {
+      disposedCount++;
+      off();
+    };
+  };
+  const origClose = mockConn.close;
+  mockConn.close = (code, reason) => {
+    mockConn.closed = { code, reason };
+    // Intentionally do NOT invoke onClose listener synchronously to verify explicit disposer cleanup
+  };
+
+  const transports = new onebot.TransportManager({
+    ctx: mock.ctx,
+    dispatcher,
+    getConfig: () => mock.ctx.config.get(),
+    getSelfInfo: () => ({ userId: 10001, nickname: "Bot" }),
+    slowConsumerLimitBytes: 10,
+    webSocketCtor: class FakeWs {
+      constructor() {
+        this.readyState = 1;
+        this.bufferedAmount = 100;
+        this.sent = [];
+        this.removed = [];
+        this.listeners = new Map();
+      }
+      send(d) { this.sent.push(d); }
+      close() {}
+      addEventListener(t, fn) { this.listeners.set(t, fn); }
+      removeEventListener(t, fn) { this.removed.push(t); }
+    },
+  });
+  transports.applyConfig();
+  assert.ok(warnings.some((w) => /accessToken is empty/i.test(w.msg)));
+
+  const rootPost = mock.routes.get("POST /onebot/v11").handler;
+  const res400 = createMockHttpRes();
+  await rootPost({ method: "POST", params: {}, query: {}, headers: {}, body: {} }, res400);
+  assert.equal(res400.statusCode, 400);
+
+  const wsHandler = mock.wsRoutes.get("/ws").handler;
+  wsHandler(mockConn);
+  transports.dispose();
+  assert.ok(disposedCount >= 1, "Forward WS disposer must run even if close event doesn't fire synchronously");
+
+  mock.ctx.logger.warn = origWarn;
+  events.dispose();
+  void origClose;
 });

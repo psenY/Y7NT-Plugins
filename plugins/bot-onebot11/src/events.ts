@@ -223,6 +223,14 @@ export class EventEngine {
     const format = this.deps.getConfig().messageFormat;
     for (const raw of rawMessages) {
       if (!isRecord(raw)) continue;
+      const recallPayload = extractRecallNoticePayload(raw);
+      if (recallPayload) {
+        const noticeType = recallPayload.chatType === 2 ? "group_recall" : "friend_recall";
+        if (this.handleNoticePayload(noticeType, recallPayload.payload)) {
+          emitted++;
+        }
+        continue;
+      }
       const ev = ntMessageToEvent(raw as unknown as NtRawMessage, selfId, this.deps.cache, format);
       if (!ev) continue;
       const key = `msg:${ev.message_type}:${String(ev.message_id)}`;
@@ -304,11 +312,11 @@ export class EventEngine {
             const items = Array.isArray(first) ? first : isRecord(first) ? [first] : [];
             for (const item of items) {
               if (!isRecord(item)) continue;
-              if (item.recallTime && String(item.recallTime) !== "0") {
-                const chatType = Number(item.chatType ?? 1);
+              const recallPayload = extractRecallNoticePayload(item);
+              if (recallPayload) {
                 this.handleNoticePayload(
-                  chatType === 2 ? "group_recall" : "friend_recall",
-                  item,
+                  recallPayload.chatType === 2 ? "group_recall" : "friend_recall",
+                  recallPayload.payload,
                 );
               }
             }
@@ -407,6 +415,8 @@ export class EventEngine {
     this.subscriptions.push(
       this.deps.ctx.native.onLifecycle("onLogout", () => {
         this.emitLifecycle("disable");
+        this.deps.cache.clear();
+        this.dedup.clear();
       }),
     );
   }
@@ -637,6 +647,62 @@ function buildNoticeDedupKey(notice: ReturnType<typeof buildNoticeEvent>): strin
 function readNumOrStr(value: unknown): string | number | undefined {
   if (typeof value === "string" || typeof value === "number") return value;
   return undefined;
+}
+
+function extractRecallNoticePayload(
+  item: Record<string, unknown>,
+): { chatType: number; payload: Record<string, unknown> } | undefined {
+  let recalled = Boolean(item.recallTime && String(item.recallTime) !== "0");
+  let origMsgId: string | undefined;
+  let operatorUid: string | undefined;
+  let origMsgSenderUid: string | undefined;
+
+  if (Number(item.msgType ?? 0) === 5 && Number(item.subMsgType ?? 0) === 12) {
+    recalled = true;
+  }
+
+  if (Array.isArray(item.elements)) {
+    for (const el of item.elements) {
+      if (!isRecord(el)) continue;
+      const grayTip = el.grayTipElement;
+      if (!isRecord(grayTip)) continue;
+      const revokeEl = grayTip.revokeElement;
+      if (!isRecord(revokeEl)) continue;
+      recalled = true;
+      if (typeof revokeEl.origMsgId === "string" || typeof revokeEl.origMsgId === "number") {
+        origMsgId = String(revokeEl.origMsgId);
+      } else if (typeof revokeEl.msgId === "string" || typeof revokeEl.msgId === "number") {
+        origMsgId = String(revokeEl.msgId);
+      } else if (typeof revokeEl.origMsgSeq === "string" || typeof revokeEl.origMsgSeq === "number") {
+        origMsgId = String(revokeEl.origMsgSeq);
+      }
+      if (typeof revokeEl.operatorUid === "string" && revokeEl.operatorUid.trim().length > 0) {
+        operatorUid = revokeEl.operatorUid.trim();
+      }
+      if (
+        typeof revokeEl.origMsgSenderUid === "string" &&
+        revokeEl.origMsgSenderUid.trim().length > 0
+      ) {
+        origMsgSenderUid = revokeEl.origMsgSenderUid.trim();
+      }
+    }
+  }
+
+  if (!recalled) return undefined;
+
+  const chatType = Number(item.chatType ?? 1);
+  const payload: Record<string, unknown> = { ...item };
+  if (origMsgId !== undefined) {
+    payload.msgId = origMsgId;
+    payload.message_id = origMsgId;
+  }
+  if (operatorUid !== undefined) {
+    payload.operatorUid = operatorUid;
+  }
+  if (origMsgSenderUid !== undefined) {
+    payload.senderUid = origMsgSenderUid;
+  }
+  return { chatType, payload };
 }
 
 function resolveUin(value: unknown, cache: PeerIdCache): number {

@@ -1083,4 +1083,66 @@ describe("activate/deactivate lifecycle, hot config reload, and preload bridge",
     unsub();
     assert.equal(listeners.has("y7nt-essentials:config:updated"), false);
   });
+
+  it("rejects SMB UNC browser executable paths via openExternal", async () => {
+    const mock = createMockContext({
+      directLink: true,
+      customBrowserPath: "\\\\server\\share\\browser.exe",
+      windowOnTop: false,
+      markdownRender: false,
+      uiDeclutter: false,
+      demoPrivacyMode: false,
+      quietUpdate: false,
+    });
+    const handle = mainBundle.mountEssentialsMain(mock.ctx, {
+      electron: createFakeElectron(),
+      isExistingFile: () => true,
+    });
+    try {
+      const unc = await handle.openExternal("https://example.com");
+      assert.equal(unc.ok, false);
+      assert.equal(unc.reason, "browser-path-unc-disallowed");
+
+      await mock.ctx.config.patch({ customBrowserPath: "//server/share/browser" });
+      await new Promise((r) => setTimeout(r, 10));
+      const uncPosix = await handle.openExternal("https://example.com");
+      assert.equal(uncPosix.ok, false);
+      assert.equal(uncPosix.reason, "browser-path-unc-disallowed");
+    } finally {
+      await handle.dispose();
+    }
+  });
+
+  it("attaches markdown lazily when message container appears after mount", () => {
+    const doc = createFakeDocument();
+    const observers = [];
+    class FakeLazyObserver {
+      constructor(cb) {
+        this.cb = cb;
+        this.disconnected = false;
+        observers.push(this);
+      }
+      observe() {}
+      disconnect() {
+        this.disconnected = true;
+      }
+    }
+    const handle = rendererBundle.mountEssentialsRenderer({
+      document: doc,
+      config: {
+        directLink: false,
+        customBrowserPath: "",
+        windowOnTop: false,
+        markdownRender: true,
+        uiDeclutter: false,
+        demoPrivacyMode: false,
+        quietUpdate: false,
+      },
+      MutationObserverCtor: FakeLazyObserver,
+    });
+    assert.equal(observers.length, 1);
+    assert.equal(observers[0].disconnected, false);
+    handle.dispose();
+    assert.equal(observers[0].disconnected, true);
+  });
 });

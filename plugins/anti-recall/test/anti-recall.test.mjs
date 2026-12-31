@@ -384,7 +384,7 @@ describe("y7nt-anti-recall manifest & static guardrails", () => {
     assert.equal(manifest.manifestVersion, 2);
     assert.equal(manifest.id, "y7nt-anti-recall");
     assert.equal(manifest.name, "防撤回");
-    assert.equal(manifest.version, "0.2.0");
+    assert.equal(manifest.version, "1.0.0");
     assert.equal(manifest.license, "MIT");
     assert.equal(manifest.securityProfile, "safe");
     assert.equal(manifest.category, "privacy");
@@ -1061,5 +1061,84 @@ describe("main activate/deactivate lifecycle and preload bridge", () => {
     assert.deepEqual(received, [{ msgId: "1" }]);
     off();
     assert.equal(handlers.has("y7nt:anti-recall:recalled"), false);
+  });
+
+  it("falls back to origMsgSeq and preserves wording on msgType 5 subMsgType 12 gray-tip recalls", () => {
+    const cache = new cacheMod.AntiRecallCache({ maxEntries: 50, retentionHours: 24 });
+    cache.cacheMessage({
+      msgId: "seq-888",
+      msgSeq: "seq-888",
+      peerUid: "group_x",
+      peerAliases: [],
+      chatType: 2,
+      senderUid: "u_sender",
+      senderName: "Alice",
+      preview: "被撤回的原文",
+      msgTimeMs: Date.now(),
+      cachedAtMs: Date.now(),
+      recalled: false,
+    });
+    const interceptor = new interceptorMod.AntiRecallInterceptor({
+      cache,
+      getConfig: () => ({
+        enabled: true,
+        maxCachedMessages: 50,
+        retentionHours: 24,
+        persistLocally: false,
+        excludedPeers: "",
+        badgeText: "已撤回",
+      }),
+    });
+    const res = interceptor.handlePacket({
+      channel: "IPC_DOWN_2",
+      direction: "down",
+      timestamp: Date.now(),
+      args: [
+        {},
+        {
+          cmdName: "nodeIKernelMsgListener/onRecvMsg",
+          payload: { msgList: [] },
+        },
+      ],
+    });
+    assert.equal(res.action, "pass");
+
+    const recallRes = interceptor.handlePacket({
+      channel: "IPC_DOWN_2",
+      direction: "down",
+      timestamp: Date.now(),
+      args: [
+        {},
+        {
+          cmdName: "nodeIKernelMsgListener/onMsgInfoListUpdate",
+          payload: {
+            msgList: [
+              {
+                msgId: "gray-tip-1",
+                msgType: 5,
+                subMsgType: 12,
+                peerUid: "group_x",
+                chatType: 2,
+                elements: [
+                  {
+                    grayTipElement: {
+                      revokeElement: {
+                        origMsgSeq: "seq-888",
+                        operatorUid: "u_sender",
+                        wording: "Alice撤回了一条消息",
+                      },
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    });
+    assert.equal(recallRes.action, "replace");
+    const updatedMsg = recallRes.args[1].payload.msgList[0];
+    assert.equal(updatedMsg.__y7ntAntiRecall.originalPreview, "被撤回的原文");
+    assert.equal(updatedMsg.elements[0].grayTipElement.revokeElement.wording, "Alice撤回了一条消息（原消息：被撤回的原文）");
   });
 });

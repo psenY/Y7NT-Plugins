@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "y7nt-utilities",
   "name": "效率工具箱",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "description": "官方仓库按需效率工具箱：100% 本地二维码识别（BarcodeDetector）、可选按需划词翻译（OpenAI 兼容 / DeepL / 自定义 HTTPS）与图片/表情包原子快捷保存，零后台任务。",
   "author": "psenY",
   "license": "MIT",

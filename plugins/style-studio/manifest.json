@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "y7nt-style-studio",
   "name": "样式工坊",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "description": "官方仓库标准权限样式工坊：CSS 片段热重载、字体与强调色定制、本地壁纸层与一键安全重置。",
   "author": "Y7NT Contributors",
   "license": "MIT",
@@ -70,7 +70,7 @@
     "wallpaperPath": {
       "type": "string",
       "title": "本地壁纸路径",
-      "description": "仅支持本地图片路径或 local:// URL（禁止 http/https/data/javascript）",
+      "description": "仅支持本地图片路径或 local:/// URL（禁止 http/https/data/javascript）",
       "default": "",
       "maxLength": 512
     },

@@ -51,17 +51,36 @@ function clampPosition(
   return { left: `${Math.round(safeX)}px`, top: `${Math.round(safeY)}px` };
 }
 
-function applyPanelStyle(el: HTMLElement, left: string, top: string): void {
+function prefersLightScheme(win?: Window): boolean {
+  try {
+    if (win && typeof win.matchMedia === "function") {
+      return win.matchMedia("(prefers-color-scheme: light)").matches;
+    }
+  } catch {
+    // Fallback to dark CSS variable defaults.
+  }
+  return false;
+}
+
+function applyPanelStyle(el: HTMLElement, left: string, top: string, light = false): void {
   el.style.position = "fixed";
   el.style.left = left;
   el.style.top = top;
   el.style.zIndex = "2147483000";
-  el.style.background = "#1e2028";
-  el.style.color = "#f2f4f8";
-  el.style.border = "1px solid rgba(255,255,255,0.16)";
+  el.style.background = light
+    ? "var(--bg_bottom_standard, #ffffff)"
+    : "var(--bg_bottom_standard, #1e2028)";
+  el.style.color = light
+    ? "var(--text_primary, #1f2329)"
+    : "var(--text_primary, #f2f4f8)";
+  el.style.border = light
+    ? "1px solid var(--border_standard, rgba(31,35,40,0.16))"
+    : "1px solid var(--border_standard, rgba(255,255,255,0.16))";
   el.style.borderRadius = "8px";
   el.style.padding = "8px 10px";
-  el.style.boxShadow = "0 8px 24px rgba(0,0,0,0.35)";
+  el.style.boxShadow = light
+    ? "0 8px 24px rgba(15,23,42,0.16)"
+    : "0 8px 24px rgba(0,0,0,0.35)";
   el.style.fontFamily = "system-ui, -apple-system, sans-serif";
   el.style.fontSize = "12px";
   el.style.lineHeight = "1.45";
@@ -69,14 +88,20 @@ function applyPanelStyle(el: HTMLElement, left: string, top: string): void {
   el.style.wordBreak = "break-word";
 }
 
-function createActionButton(doc: Document, label: string): HTMLButtonElement {
+function createActionButton(doc: Document, label: string, light = false): HTMLButtonElement {
   const btn = doc.createElement("button");
   btn.type = "button";
   btn.textContent = label;
   btn.style.cursor = "pointer";
-  btn.style.border = "1px solid rgba(255,255,255,0.2)";
-  btn.style.background = "#2d3242";
-  btn.style.color = "#f2f4f8";
+  btn.style.border = light
+    ? "1px solid var(--border_standard, rgba(31,35,40,0.2))"
+    : "1px solid var(--border_standard, rgba(255,255,255,0.2))";
+  btn.style.background = light
+    ? "var(--fill_light_primary, #f2f4f7)"
+    : "var(--fill_light_primary, #2d3242)";
+  btn.style.color = light
+    ? "var(--text_primary, #1f2329)"
+    : "var(--text_primary, #f2f4f8)";
   btn.style.borderRadius = "6px";
   btn.style.padding = "4px 8px";
   btn.style.fontSize = "12px";
@@ -185,10 +210,11 @@ export function mountUtilitiesRenderer(
     extraActions: HTMLElement[] = [],
   ): void => {
     removeOverlay();
+    const light = prefersLightScheme(win);
     const pos = clampPosition(x, y, win.innerWidth || 1024, win.innerHeight || 768);
     const panel = doc.createElement("div");
     panel.setAttribute(ROOT_ATTR, "popover");
-    applyPanelStyle(panel, pos.left, pos.top);
+    applyPanelStyle(panel, pos.left, pos.top, light);
 
     const header = doc.createElement("div");
     header.textContent = title;
@@ -207,7 +233,7 @@ export function mountUtilitiesRenderer(
       actions.appendChild(action);
     }
 
-    const closeBtn = createActionButton(doc, "关闭");
+    const closeBtn = createActionButton(doc, "关闭", light);
     closeBtn.addEventListener("click", () => removeOverlay());
     actions.appendChild(closeBtn);
 
@@ -221,13 +247,14 @@ export function mountUtilitiesRenderer(
       return;
     }
     removeOverlay();
+    const light = prefersLightScheme(win);
     const pos = clampPosition(x, y, win.innerWidth || 1024, win.innerHeight || 768);
     const wrap = doc.createElement("div");
     wrap.setAttribute(ROOT_ATTR, "selection");
-    applyPanelStyle(wrap, pos.left, pos.top);
+    applyPanelStyle(wrap, pos.left, pos.top, light);
     wrap.style.padding = "4px";
 
-    const btn = createActionButton(doc, "翻译");
+    const btn = createActionButton(doc, "翻译", light);
     btn.style.marginTop = "0";
     btn.style.marginRight = "0";
     btn.addEventListener("click", () => {
@@ -238,7 +265,7 @@ export function mountUtilitiesRenderer(
           return;
         }
         if (result.ok) {
-          const copyBtn = createActionButton(doc, "复制");
+          const copyBtn = createActionButton(doc, "复制", light);
           copyBtn.addEventListener("click", () => {
             void copyTextSafe(result.translatedText, copyBtn);
           });
@@ -282,9 +309,10 @@ export function mountUtilitiesRenderer(
       return;
     }
     const extraActions: HTMLElement[] = [];
+    const light = prefersLightScheme(win);
 
     if (first.isSafeUrl && first.safeUrl && bridge) {
-      const openBtn = createActionButton(doc, "安全打开链接");
+      const openBtn = createActionButton(doc, "安全打开链接", light);
       openBtn.addEventListener("click", () => {
         void bridge.openQrUrl(first.safeUrl!).then((openRes) => {
           if (!openRes.ok && !disposed) {
@@ -297,7 +325,7 @@ export function mountUtilitiesRenderer(
       extraActions.push(openBtn);
     }
 
-    const copyBtn = createActionButton(doc, "复制内容");
+    const copyBtn = createActionButton(doc, "复制内容", light);
     copyBtn.addEventListener("click", () => {
       void copyTextSafe(first.rawValue, copyBtn);
     });
@@ -375,14 +403,15 @@ export function mountUtilitiesRenderer(
     const x = event.clientX + 10;
     const y = event.clientY + 10;
     removeOverlay();
+    const light = prefersLightScheme(win);
     const pos = clampPosition(x, y, win.innerWidth || 1024, win.innerHeight || 768);
     const menu = doc.createElement("div");
     menu.setAttribute(ROOT_ATTR, "image-menu");
-    applyPanelStyle(menu, pos.left, pos.top);
+    applyPanelStyle(menu, pos.left, pos.top, light);
     menu.style.padding = "6px";
 
     if (config.enableQrDecode) {
-      const qrBtn = createActionButton(doc, "本地识别二维码");
+      const qrBtn = createActionButton(doc, "本地识别二维码", light);
       qrBtn.style.marginTop = "0";
       qrBtn.addEventListener("click", () => {
         void handleImageQrDecode(target, x, y);
@@ -391,7 +420,7 @@ export function mountUtilitiesRenderer(
     }
 
     if (config.enableQuickSave) {
-      const saveBtn = createActionButton(doc, "快捷保存");
+      const saveBtn = createActionButton(doc, "快捷保存", light);
       saveBtn.style.marginTop = "0";
       saveBtn.style.marginRight = "0";
       saveBtn.addEventListener("click", () => {

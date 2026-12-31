@@ -325,7 +325,12 @@ export function mountDevtoolsUI(
     p50Val.textContent = `${snapshot.eventLoop.p50Ms} ms`;
     p95Val.textContent = `${snapshot.eventLoop.p95Ms} ms`;
     maxVal.textContent = `${snapshot.eventLoop.maxMs} ms`;
-    sourceVal.textContent = snapshot.eventLoop.source;
+    const sourceLabels: Record<PerfWaterfallSnapshot["eventLoop"]["source"], string> = {
+      host: "宿主采样",
+      "on-demand-probe": "按需探针",
+      unavailable: "不可用",
+    };
+    sourceVal.textContent = sourceLabels[snapshot.eventLoop.source] ?? snapshot.eventLoop.source;
 
     perfTableContainer.textContent = "";
     if (snapshot.plugins.length === 0) {

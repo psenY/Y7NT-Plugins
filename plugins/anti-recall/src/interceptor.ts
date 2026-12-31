@@ -35,7 +35,9 @@ interface EnvelopeLocation {
 interface RecallDetection {
   recalled: boolean;
   recalledAtMs: number;
+  isGrayTipRecall: boolean;
   targetMsgId?: string;
+  targetMsgSeq?: string;
   operatorUid: string;
   operatorName: string;
   senderUid: string;
@@ -228,7 +230,9 @@ export function detectRecallInfo(
 ): RecallDetection | undefined {
   let recalled = forceRecall || msg.recalled === true;
   let recalledAtMs = nowMs;
+  let isGrayTipRecall = asNumber(msg.msgType, 0) === 5 && asNumber(msg.subMsgType, 0) === 12;
   let targetMsgId: string | undefined;
+  let targetMsgSeq: string | undefined;
   let operatorUid = "";
   let operatorName = "";
   let senderUid = asString(msg.senderUid);
@@ -242,7 +246,7 @@ export function detectRecallInfo(
     recalledAtMs = normalizeTimestampMs(recallTimeRaw, nowMs);
   }
 
-  if (asNumber(msg.msgType, 0) === 5 && asNumber(msg.subMsgType, 0) === 12) {
+  if (isGrayTipRecall) {
     recalled = true;
   }
 
@@ -257,8 +261,12 @@ export function detectRecallInfo(
 
       recalled = true;
       const maybeOrigMsgId = asString(revokeEl.origMsgId) || asString(revokeEl.msgId);
+      const maybeOrigMsgSeq = asString(revokeEl.origMsgSeq);
       if (maybeOrigMsgId) {
         targetMsgId = maybeOrigMsgId;
+      } else if (maybeOrigMsgSeq) {
+        targetMsgSeq = maybeOrigMsgSeq;
+        targetMsgId = maybeOrigMsgSeq;
       }
       operatorUid = asString(revokeEl.operatorUid) || operatorUid;
       operatorName =
@@ -290,7 +298,9 @@ export function detectRecallInfo(
   return {
     recalled: true,
     recalledAtMs,
+    isGrayTipRecall,
     targetMsgId,
+    targetMsgSeq,
     operatorUid: operatorUid || senderUid,
     operatorName: operatorName || senderName,
     senderUid,
@@ -516,8 +526,46 @@ export class AntiRecallInterceptor {
         __y7ntAntiRecall: badgeMeta,
       };
 
-      // Preserve visible original preview if the update packet stripped message elements
-      if (!hasUsableTextElement(item.elements)) {
+      // Preserve original preview:
+      // - For msgType === 5 && subMsgType === 12 gray-tip recall messages,
+      //   enrich `revokeElement.wording` instead of prepending an ignored textElement.
+      // - For stripped normal messages, prepend a safe textElement carrying the cached preview.
+      if (detection.isGrayTipRecall && Array.isArray(item.elements)) {
+        let enriched = false;
+        clonedMsg.elements = item.elements.map((el) => {
+          if (!isRecord(el) || !isRecord(el.grayTipElement) || !isRecord(el.grayTipElement.revokeElement)) {
+            return el;
+          }
+          const revokeEl = el.grayTipElement.revokeElement;
+          const prevWording = asString(revokeEl.wording).trim();
+          const nextWording =
+            prevWording && !prevWording.includes(record.originalPreview)
+              ? `${prevWording}（原消息：${record.originalPreview}）`
+              : prevWording || record.originalPreview;
+          enriched = true;
+          return {
+            ...el,
+            grayTipElement: {
+              ...el.grayTipElement,
+              revokeElement: {
+                ...revokeEl,
+                wording: nextWording,
+              },
+            },
+          };
+        });
+        if (!enriched && !hasUsableTextElement(item.elements)) {
+          clonedMsg.elements = [
+            {
+              elementType: 1,
+              textElement: {
+                content: record.originalPreview,
+              },
+            },
+            ...item.elements,
+          ];
+        }
+      } else if (!hasUsableTextElement(item.elements)) {
         const existingElements = Array.isArray(item.elements) ? [...item.elements] : [];
         clonedMsg.elements = [
           {

@@ -117,6 +117,7 @@ export class DevtoolsController {
   readonly sniffer: ScopedIpcSniffer;
   private readonly ctx: PluginContext<DevtoolsConfig>;
   private readonly disposers: EffectDisposer[] = [];
+  private readonly probeAbort = new AbortController();
   private panelOpenState = false;
   private disposed = false;
 
@@ -221,6 +222,7 @@ export class DevtoolsController {
       capturedIpcCount: status.entryCount,
       droppedIpcCount: status.droppedCount,
       sampleEventLoopMs: probeMs,
+      signal: this.probeAbort.signal,
     });
   }
 
@@ -277,6 +279,17 @@ export class DevtoolsController {
     }
   }
 
+  private isTrustedIpcSender(event: unknown): boolean {
+    if (!isPlainRecord(event)) return true;
+    const sender = event["sender"];
+    if (!isPlainRecord(sender)) return true;
+    const senderId = sender["id"];
+    if (typeof senderId !== "number" || !Number.isFinite(senderId)) return false;
+    const windows = this.ctx.electron.listWindows();
+    if (windows.length === 0) return false;
+    return windows.some((win) => !win.isDestroyed() && win.webContentsId === senderId);
+  }
+
   registerIpcHandlers(ipcMain: IpcMainLike): void {
     const bindings: Array<[string, (_event: unknown, ...args: unknown[]) => unknown]> = [
       [DEVTOOLS_IPC_CHANNELS.openPanel, () => this.openPanel()],
@@ -295,7 +308,12 @@ export class DevtoolsController {
     ];
 
     for (const [channel, handler] of bindings) {
-      ipcMain.handle(channel, handler);
+      ipcMain.handle(channel, (event, ...args) => {
+        if (!this.isTrustedIpcSender(event)) {
+          throw new Error("Rejected DevTools IPC call from untracked sender.");
+        }
+        return handler(event, ...args);
+      });
       this.disposers.push(() => {
         ipcMain.removeHandler(channel);
       });
@@ -335,6 +353,7 @@ export class DevtoolsController {
     if (this.disposed) return;
     this.disposed = true;
     this.panelOpenState = false;
+    this.probeAbort.abort();
     this.sniffer.dispose();
 
     // LIFO teardown of registered disposers.

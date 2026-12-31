@@ -44,10 +44,10 @@ const SAFE_STYLES = `
   max-height: min(76vh, 640px);
   display: flex;
   flex-direction: column;
-  background: #ffffff;
-  color: #1f2328;
+  background: var(--bg_bottom_standard, #ffffff);
+  color: var(--text_primary, #1f2328);
   border-radius: 12px;
-  border: 1px solid rgba(31, 35, 40, 0.12);
+  border: 1px solid var(--border_standard, rgba(31, 35, 40, 0.12));
   box-shadow: 0 18px 48px rgba(15, 23, 42, 0.18);
   overflow: hidden;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
@@ -57,7 +57,7 @@ const SAFE_STYLES = `
   align-items: center;
   justify-content: space-between;
   padding: 14px 16px;
-  border-bottom: 1px solid rgba(31, 35, 40, 0.08);
+  border-bottom: 1px solid var(--border_standard, rgba(31, 35, 40, 0.08));
 }
 .y7nt-ar-title-wrap {
   display: flex;
@@ -70,7 +70,7 @@ const SAFE_STYLES = `
 }
 .y7nt-ar-count {
   font-size: 12px;
-  color: #6e7781;
+  color: var(--text_secondary, #6e7781);
 }
 .y7nt-ar-actions {
   display: flex;
@@ -80,25 +80,27 @@ const SAFE_STYLES = `
 .y7nt-ar-btn {
   padding: 4px 10px;
   border-radius: 6px;
-  border: 1px solid rgba(31, 35, 40, 0.16);
-  background: #f6f8fa;
-  color: #24292f;
+  border: 1px solid var(--border_standard, rgba(31, 35, 40, 0.16));
+  background: var(--fill_light_primary, #f6f8fa);
+  color: var(--text_primary, #24292f);
   font-size: 12px;
   cursor: pointer;
 }
 .y7nt-ar-btn:hover {
-  background: #eaeef2;
+  background: var(--bg_top_light, #eaeef2);
 }
 .y7nt-ar-search-wrap {
   padding: 10px 16px;
-  border-bottom: 1px solid rgba(31, 35, 40, 0.08);
+  border-bottom: 1px solid var(--border_standard, rgba(31, 35, 40, 0.08));
 }
 .y7nt-ar-search {
   width: 100%;
   box-sizing: border-box;
   padding: 7px 10px;
   border-radius: 8px;
-  border: 1px solid rgba(31, 35, 40, 0.18);
+  border: 1px solid var(--border_standard, rgba(31, 35, 40, 0.18));
+  background: var(--fill_light_primary, transparent);
+  color: var(--text_primary, inherit);
   font-size: 13px;
   outline: none;
 }
@@ -113,8 +115,8 @@ const SAFE_STYLES = `
 .y7nt-ar-item {
   padding: 10px 12px;
   border-radius: 8px;
-  border: 1px solid rgba(31, 35, 40, 0.1);
-  background: #f8fafc;
+  border: 1px solid var(--border_standard, rgba(31, 35, 40, 0.1));
+  background: var(--bg_top_light, #f8fafc);
 }
 .y7nt-ar-item-meta {
   display: flex;
@@ -123,20 +125,42 @@ const SAFE_STYLES = `
   gap: 6px;
   margin-bottom: 6px;
   font-size: 12px;
-  color: #57606a;
+  color: var(--text_secondary, #57606a);
 }
 .y7nt-ar-preview {
   font-size: 13px;
   line-height: 1.5;
-  color: #1f2328;
+  color: var(--text_primary, #1f2328);
   white-space: pre-wrap;
   word-break: break-word;
 }
 .y7nt-ar-empty {
   padding: 36px 12px;
   text-align: center;
-  color: #6e7781;
+  color: var(--text_secondary, #6e7781);
   font-size: 13px;
+}
+@media (prefers-color-scheme: dark) {
+  .y7nt-ar-dialog {
+    background: var(--bg_bottom_standard, #1b1d22);
+    color: var(--text_primary, #e6e8ec);
+    border-color: var(--border_standard, rgba(255, 255, 255, 0.14));
+  }
+  .y7nt-ar-btn {
+    background: var(--fill_light_primary, rgba(255, 255, 255, 0.08));
+    color: var(--text_primary, #e6e8ec);
+    border-color: var(--border_standard, rgba(255, 255, 255, 0.16));
+  }
+  .y7nt-ar-btn:hover {
+    background: var(--bg_top_light, rgba(255, 255, 255, 0.14));
+  }
+  .y7nt-ar-item {
+    background: var(--bg_top_light, rgba(255, 255, 255, 0.04));
+    border-color: var(--border_standard, rgba(255, 255, 255, 0.1));
+  }
+  .y7nt-ar-preview {
+    color: var(--text_primary, #e6e8ec);
+  }
 }
 `.trim();
 
@@ -425,6 +449,8 @@ export function activateRenderer(): () => void {
   const win = window as unknown as {
     y7ntAntiRecall?: AntiRecallRendererBridge;
     __y7ntAntiRecallOpenHistory?: () => Promise<void>;
+    /** Helper for host/view integrations to render inline recall badges cleanly. */
+    __y7ntAntiRecallCreateBadge?: (badgeText?: string, recalledAtMs?: number) => HTMLElement;
   };
 
   ensureStyles(document);
@@ -474,7 +500,13 @@ export function activateRenderer(): () => void {
     });
   };
 
+  const createInlineBadge = (badgeText?: string, recalledAtMs?: number): HTMLElement => {
+    ensureStyles(document);
+    return createRecallBadge(document, badgeText, recalledAtMs);
+  };
+
   win.__y7ntAntiRecallOpenHistory = openHistory;
+  win.__y7ntAntiRecallCreateBadge = createInlineBadge;
 
   const cleanup = (): void => {
     currentModal?.close();
@@ -485,6 +517,9 @@ export function activateRenderer(): () => void {
     disposers.length = 0;
     if (win.__y7ntAntiRecallOpenHistory === openHistory) {
       delete win.__y7ntAntiRecallOpenHistory;
+    }
+    if (win.__y7ntAntiRecallCreateBadge === createInlineBadge) {
+      delete win.__y7ntAntiRecallCreateBadge;
     }
     const styleEl = document.getElementById(STYLE_ELEMENT_ID);
     if (styleEl && styleEl.parentNode) {

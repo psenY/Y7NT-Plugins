@@ -1,8 +1,11 @@
 {
   "name": "y7nt-bot-onebot11",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "license": "MIT",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "description": "官方仓库首选 OneBot v11 协议插件"
 }

@@ -317,7 +317,36 @@ export async function quickSaveImage(options: QuickSaveOptions): Promise<QuickSa
   let tempPath: string | undefined;
 
   try {
-    await mkdir(targetDir, { recursive: true });
+    try {
+      const dirStat = await lstat(targetDir);
+      if (dirStat.isSymbolicLink()) {
+        return {
+          ok: false,
+          reason: "symlink-target",
+          message: "Refusing to save into a symbolic link target directory.",
+        };
+      }
+      if (!dirStat.isDirectory()) {
+        return {
+          ok: false,
+          reason: "io-error",
+          message: "Save target directory path exists and is not a directory.",
+        };
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+        throw err;
+      }
+      await mkdir(targetDir, { recursive: true });
+      const createdStat = await lstat(targetDir);
+      if (createdStat.isSymbolicLink()) {
+        return {
+          ok: false,
+          reason: "symlink-target",
+          message: "Refusing to save into a symbolic link target directory.",
+        };
+      }
+    }
     const resolvedTarget = await resolveTargetPath(
       targetDir,
       sanitized.stem,

@@ -96,6 +96,7 @@ export function checkRequestAuth(
 /** Structural interface for Node 22 built-in WebSocket (with optional undici headers init). */
 interface BuiltinWebSocketLike {
   readonly readyState: number;
+  readonly bufferedAmount?: number;
   send(data: string): void;
   close(code?: number, reason?: string): void;
   addEventListener(type: string, listener: (event: unknown) => void): void;
@@ -126,8 +127,10 @@ export class TransportManager {
   private readonly httpDisposers: EffectDisposer[] = [];
   private readonly wsDisposers: EffectDisposer[] = [];
   private readonly forwardClients = new Set<WsConnection>();
+  private readonly forwardClientDisposers = new Map<WsConnection, EffectDisposer[]>();
   private readonly reverseClients = new Map<string, ReverseWsClient>();
   private readonly webhookDispatcher: WebhookDispatcher;
+  private emptyTokenWarned = false;
   private disposed = false;
 
   constructor(opts: TransportManagerOptions) {
@@ -146,6 +149,13 @@ export class TransportManager {
   applyConfig(): void {
     if (this.disposed) return;
     const cfg = this.opts.getConfig();
+
+    if (!cfg.accessToken && !this.emptyTokenWarned && (cfg.enableHttp || cfg.enableWs)) {
+      this.emptyTokenWarned = true;
+      this.opts.ctx.logger.warn(
+        "OneBot v11 accessToken is empty; HTTP/WS endpoints accept unauthenticated loopback requests. Configure accessToken before exposing beyond 127.0.0.1.",
+      );
+    }
 
     // HTTP API
     if (cfg.enableHttp && this.httpDisposers.length === 0) {
@@ -261,7 +271,8 @@ export class TransportManager {
       }
 
       if (!isRecord(req.body) || typeof req.body.action !== "string") {
-        res.status(200).json(failResponse(1400, "missing action in request body"));
+        // Return HTTP 400 for malformed root POST bodies missing required `action`.
+        res.status(400).json(failResponse(1400, "missing action in request body"));
         return;
       }
       const params = isRecord(req.body.params) ? req.body.params : {};
@@ -304,18 +315,23 @@ export class TransportManager {
               }
             });
           });
-          const unsubClose = conn.onClose(() => {
-            this.forwardClients.delete(conn);
-            void unsubMsg();
-            void unsubClose();
-            void unsubErr();
-          });
           const unsubErr = conn.onError((err) => {
             this.opts.ctx.logger.warn("OneBot forward WS error", {
               connId: conn.id,
               error: err.message,
             });
           });
+          const cleanupClient = (): void => {
+            this.forwardClients.delete(conn);
+            const disposers = this.forwardClientDisposers.get(conn);
+            if (!disposers) return;
+            this.forwardClientDisposers.delete(conn);
+            this.disposeList(disposers);
+          };
+          const unsubClose = conn.onClose(() => {
+            cleanupClient();
+          });
+          this.forwardClientDisposers.set(conn, [unsubMsg, unsubErr, unsubClose]);
 
           // Send lifecycle/connect meta event on connection open
           const lifecycle: OneBotLifecycleMetaEvent = {
@@ -394,6 +410,7 @@ export class TransportManager {
         onMessage: (raw, reply) => this.handleIncomingWsMessage(raw, reply),
         baseDelayMs: this.opts.reverseWsBaseDelayMs ?? REVERSE_WS_BASE_DELAY_MS,
         maxDelayMs: this.opts.reverseWsMaxDelayMs ?? REVERSE_WS_MAX_DELAY_MS,
+        slowConsumerLimitBytes: this.opts.slowConsumerLimitBytes ?? SLOW_CONSUMER_BUFFER_LIMIT,
       });
       this.reverseClients.set(url, client);
       client.start();
@@ -401,7 +418,12 @@ export class TransportManager {
   }
 
   private closeForwardClients(code: number, reason: string): void {
-    for (const conn of this.forwardClients) {
+    for (const conn of [...this.forwardClients]) {
+      const disposers = this.forwardClientDisposers.get(conn);
+      if (disposers) {
+        this.forwardClientDisposers.delete(conn);
+        this.disposeList(disposers);
+      }
       try {
         conn.close(code, reason);
       } catch {
@@ -409,6 +431,10 @@ export class TransportManager {
       }
     }
     this.forwardClients.clear();
+    for (const [conn, disposers] of this.forwardClientDisposers) {
+      this.disposeList(disposers);
+      this.forwardClientDisposers.delete(conn);
+    }
   }
 
   private disposeList(list: EffectDisposer[]): void {
@@ -433,11 +459,13 @@ interface ReverseWsClientOptions {
   onMessage: (raw: string | Uint8Array, reply: (payload: string) => void) => Promise<void>;
   baseDelayMs: number;
   maxDelayMs: number;
+  slowConsumerLimitBytes: number;
 }
 
 class ReverseWsClient {
   private readonly opts: ReverseWsClientOptions;
   private socket: BuiltinWebSocketLike | undefined;
+  private socketListeners: Array<{ type: string; listener: (event: unknown) => void }> = [];
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private attempt = 0;
   private disposed = false;
@@ -455,11 +483,31 @@ class ReverseWsClient {
     if (this.disposed || !this.socket || this.socket.readyState !== WS_OPEN) {
       return;
     }
+    const buffered = this.socket.bufferedAmount;
+    if (typeof buffered === "number" && buffered > this.opts.slowConsumerLimitBytes) {
+      this.opts.ctx.logger.warn("Skipping OneBot reverse WS event for slow consumer", {
+        url: this.opts.url,
+        bufferedAmount: buffered,
+        limit: this.opts.slowConsumerLimitBytes,
+      });
+      return;
+    }
     try {
       this.socket.send(payload);
     } catch {
       // Ignore send failure; close handler will schedule reconnect.
     }
+  }
+
+  private detachSocketListeners(ws: BuiltinWebSocketLike): void {
+    for (const { type, listener } of this.socketListeners) {
+      try {
+        ws.removeEventListener(type, listener);
+      } catch {
+        // Ignore removeEventListener errors during teardown.
+      }
+    }
+    this.socketListeners = [];
   }
 
   dispose(): void {
@@ -471,6 +519,7 @@ class ReverseWsClient {
     const sock = this.socket;
     this.socket = undefined;
     if (sock) {
+      this.detachSocketListeners(sock);
       try {
         sock.close(1000, "plugin teardown");
       } catch {
@@ -509,7 +558,7 @@ class ReverseWsClient {
 
     this.socket = ws;
 
-    ws.addEventListener("open", () => {
+    const onOpen = (): void => {
       if (this.disposed || this.socket !== ws) return;
       this.attempt = 0;
       const lifecycle: OneBotLifecycleMetaEvent = {
@@ -520,9 +569,9 @@ class ReverseWsClient {
         sub_type: "connect",
       };
       this.sendEvent(JSON.stringify(lifecycle));
-    });
+    };
 
-    ws.addEventListener("message", (event) => {
+    const onMessage = (event: unknown): void => {
       if (this.disposed || this.socket !== ws) return;
       const data = extractMessageEventData(event);
       if (data === undefined) return;
@@ -535,20 +584,31 @@ class ReverseWsClient {
           }
         }
       });
-    });
+    };
 
-    ws.addEventListener("error", () => {
+    const onError = (): void => {
       // Error is typically followed by close; reconnect is handled there.
-    });
+    };
 
-    ws.addEventListener("close", () => {
+    const onClose = (): void => {
       if (this.socket === ws) {
+        this.detachSocketListeners(ws);
         this.socket = undefined;
       }
       if (!this.disposed) {
         this.scheduleReconnect();
       }
-    });
+    };
+
+    this.socketListeners = [
+      { type: "open", listener: onOpen },
+      { type: "message", listener: onMessage },
+      { type: "error", listener: onError },
+      { type: "close", listener: onClose },
+    ];
+    for (const { type, listener } of this.socketListeners) {
+      ws.addEventListener(type, listener);
+    }
   }
 
   private scheduleReconnect(): void {

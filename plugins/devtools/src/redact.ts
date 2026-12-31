@@ -87,9 +87,9 @@ const JWT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\
 const HEADER_KV_RE =
   /\b(authorization|proxy-authorization|cookie|set-cookie)\s*:\s*[^\r\n]+/gi;
 const INLINE_KV_RE =
-  /\b(token|access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|secret|client[_-]?secret|password|passwd|pwd|authorization|cookie|set-cookie|api[_-]?key|x-api-key|uin|self[_-]?uin|uid|self[_-]?uid|account|account[_-]?id|skey|pskey|clientkey)\s*([:=])\s*(?:"([^"]*)"|'([^']*)'|([^\s,&;}\]]+))/gi;
+  /\b(token|access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|secret|client[_-]?secret|app[_-]?secret|webhook[_-]?secret|signing[_-]?key|session[_-]?id|password|passwd|pwd|authorization|cookie|set-cookie|api[_-]?key|x-api-key|uin|self[_-]?uin|sender[_-]?uin|target[_-]?uin|user[_-]?uin|uid|self[_-]?uid|sender[_-]?uid|target[_-]?uid|user[_-]?uid|account|account[_-]?id|skey|pskey|clientkey|bkn|gtk)\s*([:=])\s*(?:"([^"]*)"|'([^']*)'|([^\s,&;}\]]+))/gi;
 const JSON_KV_RE =
-  /("(?:token|access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|secret|client[_-]?secret|password|passwd|pwd|authorization|cookie|set-cookie|api[_-]?key|x-api-key|uin|self[_-]?uin|uid|self[_-]?uid|account|account[_-]?id|skey|pskey|clientkey)"\s*:\s*)(?:"[^"]*"|\d+)/gi;
+  /("(?:token|access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|secret|client[_-]?secret|app[_-]?secret|webhook[_-]?secret|signing[_-]?key|session[_-]?id|password|passwd|pwd|authorization|cookie|set-cookie|api[_-]?key|x-api-key|uin|self[_-]?uin|sender[_-]?uin|target[_-]?uin|user[_-]?uin|uid|self[_-]?uid|sender[_-]?uid|target[_-]?uid|user[_-]?uid|account|account[_-]?id|skey|pskey|clientkey|bkn|gtk)"\s*:\s*)(?:"[^"]*"|\d+)/gi;
 
 const URL_SENSITIVE_PARAMS = new Set([
   "token",
@@ -128,8 +128,16 @@ export function isSensitiveKey(key: string): boolean {
     return true;
   }
   if (normalized === "uid" || normalized.endsWith("uid") || normalized.startsWith("uid")) {
-    // Avoid false positives like "fluid" / "build" / "guid" only if clearly not a user ID field
-    if (normalized === "fluid" || normalized === "build" || normalized === "rebuild") {
+    // Avoid false positives like "fluid" / "build" / "rebuild" / "guid" / "uuid"
+    if (
+      normalized === "fluid" ||
+      normalized === "build" ||
+      normalized === "rebuild" ||
+      normalized === "guid" ||
+      normalized === "uuid" ||
+      normalized.endsWith("guid") ||
+      normalized.endsWith("uuid")
+    ) {
       return false;
     }
     return true;

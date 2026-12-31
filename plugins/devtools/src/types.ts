@@ -1,7 +1,7 @@
 import type { IpcDirection, LogEntry } from "@y7nt/sdk";
 
 export const PLUGIN_ID = "y7nt-devtools";
-export const PLUGIN_VERSION = "0.2.0";
+export const PLUGIN_VERSION = "1.0.0";
 export const SETTINGS_PAGE_ID = "y7nt-devtools:studio";
 
 export const MIN_ENTRIES = 50;

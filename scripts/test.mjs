@@ -32,6 +32,10 @@ const FORBIDDEN_API_PATTERNS = [
   { name: "sendSync", re: /\bsendSync\b/ },
   { name: "setInterval(", re: /\bsetInterval\s*\(/ },
   { name: "XMLHttpRequest", re: /\bXMLHttpRequest\b/ },
+  { name: "innerHTML", re: /\binnerHTML\b/ },
+  { name: "outerHTML", re: /\bouterHTML\b/ },
+  { name: "insertAdjacentHTML", re: /\binsertAdjacentHTML\b/ },
+  { name: "eval(", re: /\beval\s*\(/ },
 ];
 
 const SOURCE_EXTENSIONS = new Set([".ts", ".mts", ".cts", ".js", ".mjs", ".cjs"]);

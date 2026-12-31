@@ -408,7 +408,7 @@ describe("manifest & Tier 0 SAFE compliance", () => {
     const manifest = JSON.parse(readFileSync(join(PLUGIN_DIR, "manifest.json"), "utf8"));
     assert.equal(manifest.manifestVersion, 2);
     assert.equal(manifest.id, "y7nt-devtools");
-    assert.equal(manifest.version, "0.2.0");
+    assert.equal(manifest.version, "1.0.0");
     assert.equal(manifest.license, "MIT");
     assert.equal(manifest.securityProfile, "safe");
     assert.equal(manifest.category, "devtools");
@@ -1001,5 +1001,62 @@ describe("activate / deactivate lifecycle & zero-listener invariant", () => {
     assert.equal(configListeners.size, 0);
     assert.equal(ipcMain.handlers.size, 0);
     assert.equal(mainMod.getActiveController(), undefined);
+  });
+
+  it("supports PerfProfiler.getSnapshot contract, sender check, extended redaction, guid/uuid, and symlink guard", async () => {
+    const dataDir = join(workDir, "wave2-devtools");
+    const { ctx } = createMockContext(dataDir, {
+      services: {
+        "y7nt:perf": {
+          getSnapshot: () => ({
+            eventLoopLag: { p50: 2.2, p95: 8.5, max: 19.3, samples: 40 },
+            plugins: [
+              {
+                pluginId: "y7nt-utilities",
+                calls: 12,
+                avgMs: 3.5,
+                maxMs: 9.1,
+                slowCalls: 1,
+                throttled: 0,
+              },
+            ],
+          }),
+        },
+      },
+    });
+    const snap = await mainMod.capturePerfSnapshot(ctx, {
+      snifferActive: false,
+      capturedIpcCount: 0,
+      droppedIpcCount: 0,
+    });
+    assert.equal(snap.eventLoop.source, "host");
+    assert.equal(snap.eventLoop.p50Ms, 2.2);
+    assert.equal(snap.eventLoop.p95Ms, 8.5);
+    assert.equal(snap.eventLoop.maxMs, 19.3);
+    assert.equal(snap.eventLoop.sampleCount, 40);
+    const utilRow = snap.plugins.find((p) => p.pluginId === "y7nt-utilities");
+    assert.ok(utilRow);
+    assert.equal(utilRow.invocations, 12);
+    assert.equal(utilRow.avgMs, 3.5);
+    assert.equal(utilRow.maxMs, 9.1);
+
+    // Redaction covers new keys and avoids guid/uuid false positives
+    const raw =
+      '{"webhookSecret":"s1","appSecret":"s2","signingKey":"s3","sessionId":"s4","bkn":"123","gtk":"456","senderUin":"111","targetUin":"222","userUin":"333","senderUid":"u_1","targetUid":"u_2","userUid":"u_3","guid":"keep-me","uuid":"keep-me-2"}';
+    const redacted = mainMod.redactString(raw);
+    for (const leak of ["s1", "s2", "s3", "s4", "123", "456", "111", "222", "333", "u_1", "u_2", "u_3"]) {
+      assert.equal(redacted.includes(`"${leak}"`), false, `Expected ${leak} to be redacted in ${redacted}`);
+    }
+    assert.equal(mainMod.isSensitiveKey("guid"), false);
+    assert.equal(mainMod.isSensitiveKey("uuid"), false);
+    assert.equal(mainMod.isSensitiveKey("requestUuid"), false);
+    assert.equal(mainMod.isSensitiveKey("senderUid"), true);
+
+    // ipcMain sender validation rejects untracked webContents.id when sender object is present
+    const ipcMain = createMockIpcMain();
+    await mainMod.activate(ctx, { ipcMain });
+    const handler = ipcMain.handlers.get(mainMod.DEVTOOLS_IPC_CHANNELS.getState);
+    assert.throws(() => handler({ sender: { id: 99999 } }), /untracked sender/i);
+    mainMod.deactivate();
   });
 });

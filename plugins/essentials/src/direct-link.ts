@@ -7,6 +7,8 @@
  * - Strictly enforces an `http:` / `https:` protocol allowlist.
  * - Rejects `javascript:`, `file:`, `data:`, `vbscript:`, control chars, etc.
  * - Browser launch uses `execFile` (NEVER shell interpolation).
+ * - Note: renderer `window.open` interception relies on host `setWindowOpenHandler`
+ *   integration; this module handles targeted IPC channels and delegated anchor clicks.
  */
 
 import type { EffectDisposer, IpcBus, IpcPacket, IpcTransformResult } from "@y7nt/sdk";
@@ -160,16 +162,19 @@ export function extractDirectLink(
   return lastValidUrl;
 }
 
+export function isUncPath(filePath: string): boolean {
+  return filePath.startsWith("\\\\") || /^\/\/[^/]/.test(filePath);
+}
+
 export function isAbsoluteCrossPlatformPath(filePath: string): boolean {
+  if (isUncPath(filePath)) {
+    return false;
+  }
   if (filePath.startsWith("/")) {
     return true;
   }
   // Windows drive-letter path (e.g. C:\Program Files\... or C:/Program Files/...)
   if (/^[a-zA-Z]:[\\/]/.test(filePath)) {
-    return true;
-  }
-  // Windows UNC path (\\server\share\...)
-  if (filePath.startsWith("\\\\")) {
     return true;
   }
   return false;
@@ -189,6 +194,9 @@ export function validateBrowserExecutablePath(
   }
   if (hasControlChars(trimmed)) {
     return { ok: false, reason: "browser-path-control-chars" };
+  }
+  if (isUncPath(trimmed)) {
+    return { ok: false, reason: "browser-path-unc-disallowed" };
   }
   if (!isAbsolutePath(trimmed)) {
     return { ok: false, reason: "browser-path-not-absolute" };

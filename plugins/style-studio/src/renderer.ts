@@ -528,6 +528,21 @@ export function mountStyleStudioUI(
     };
     syncConfigInputs(payload.config);
     renderSnippetList(payload.snippets);
+    if (payload.reset) {
+      clearAllStyles(doc);
+    } else {
+      applyStylePayloads(doc, payload.styles);
+    }
+    // Refresh snippetContents so clicking "编辑" after external fs.watch changes loads latest CSS.
+    void bridge
+      .getState()
+      .then((latest) => {
+        if (disposed) return;
+        state = { ...state, snippetContents: latest.snippetContents };
+      })
+      .catch(() => {
+        // Ignore transient IPC refresh failures; next explicit refresh/edit retries.
+      });
   });
 
   void refresh();
@@ -561,6 +576,11 @@ function tryAutoInstallRenderer(): void {
   }
   const dispose = installStyleStudioRuntime(document, bridge, window);
   winRecord["__y7ntStyleStudioDispose"] = dispose;
+  winRecord["__y7ntStyleStudioMount"] = (
+    container: HTMLElement,
+  ): StyleStudioUIHandle => {
+    return mountStyleStudioUI(container, bridge, container.ownerDocument ?? document);
+  };
 }
 
 tryAutoInstallRenderer();

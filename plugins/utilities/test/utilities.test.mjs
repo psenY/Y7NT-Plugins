@@ -262,7 +262,7 @@ describe("manifest & source compliance", () => {
     const manifest = JSON.parse(readFileSync(MANIFEST_PATH, "utf8"));
     assert.equal(manifest.manifestVersion, 2);
     assert.equal(manifest.id, "y7nt-utilities");
-    assert.equal(manifest.version, "0.2.0");
+    assert.equal(manifest.version, "1.0.0");
     assert.equal(manifest.license, "MIT");
     assert.equal(manifest.securityProfile, "safe");
     assert.equal(manifest.category, "utility");
@@ -776,6 +776,28 @@ describe("safe quick-save (quick-save.ts)", () => {
       assert.equal(res.ok, false);
       assert.equal(res.reason, "symlink-target");
       assert.equal(readFileSync(victimPath, "utf8"), "keep-me");
+    }
+  });
+
+  it("refuses to save into a symlinked targetDir when symlinks are supported", async () => {
+    const realDir = join(tempDir, "real-save-dir");
+    const linkDir = join(tempDir, "link-save-dir");
+    let created = false;
+    try {
+      mkdirSync(realDir, { recursive: true });
+      symlinkSync(realDir, linkDir, "dir");
+      created = true;
+    } catch {
+      // Windows without symlink privilege may reject symlink creation.
+    }
+    if (created) {
+      const res = await quickSaveMod.quickSaveImage({
+        targetDir: linkDir,
+        filename: "pic.png",
+        data: new Uint8Array([1, 2, 3]),
+      });
+      assert.equal(res.ok, false);
+      assert.equal(res.reason, "symlink-target");
     }
   });
 });

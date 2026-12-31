@@ -1,4 +1,4 @@
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import type {
@@ -36,17 +36,29 @@ interface HostEventLoopLike {
   max?: unknown;
   mean?: unknown;
   sampleCount?: unknown;
+  samples?: unknown;
   count?: unknown;
   sampledAt?: unknown;
 }
 
-interface HostPluginMetricLike extends WatchdogMetrics {
+interface HostPluginMetricLike extends Partial<WatchdogMetrics> {
+  pluginId: string;
+  calls?: number;
+  avgMs?: number;
+  maxMs?: number;
   slowCalls?: number;
   throttled?: boolean | number;
   throttledCount?: number;
 }
 
+interface HostPerfSnapshotLike {
+  eventLoopLag?: HostEventLoopLike;
+  eventLoop?: HostEventLoopLike;
+  plugins?: readonly HostPluginMetricLike[];
+}
+
 interface HostPerfServiceLike {
+  getSnapshot?(): HostPerfSnapshotLike | undefined;
   getEventLoopStats?(): HostEventLoopLike | undefined;
   getEventLoopSnapshot?(): HostEventLoopLike | undefined;
   listPluginMetrics?(): readonly HostPluginMetricLike[];
@@ -81,7 +93,7 @@ function parseHostEventLoop(raw: unknown): EventLoopSnapshot | undefined {
     return undefined;
   }
   const mean = candidate.meanMs ?? candidate.mean;
-  const samples = candidate.sampleCount ?? candidate.count;
+  const samples = candidate.sampleCount ?? candidate.samples ?? candidate.count;
   const snapshot: EventLoopSnapshot = {
     p50Ms: toFiniteNonNeg(p50),
     p95Ms: toFiniteNonNeg(p95),
@@ -103,13 +115,33 @@ function parseHostEventLoop(raw: unknown): EventLoopSnapshot | undefined {
  * Performs a single bounded on-demand event-loop delay measurement.
  * Immediately disables the histogram in `finally` — never leaves a background timer active.
  */
-export async function sampleEventLoopOnce(durationMs = 25): Promise<EventLoopSnapshot> {
+export async function sampleEventLoopOnce(
+  durationMs = 25,
+  signal?: AbortSignal,
+): Promise<EventLoopSnapshot> {
   const clampedMs = Math.max(MIN_PROBE_MS, Math.min(MAX_PROBE_MS, Math.round(durationMs)));
   const histogram = monitorEventLoopDelay({ resolution: 10 });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
   try {
     histogram.enable();
     await new Promise<void>((resolvePromise) => {
-      setTimeout(resolvePromise, clampedMs);
+      if (signal?.aborted) {
+        resolvePromise();
+        return;
+      }
+      onAbort = () => {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        resolvePromise();
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      timer = setTimeout(() => {
+        timer = undefined;
+        resolvePromise();
+      }, clampedMs);
     });
     const toMs = (ns: number): number =>
       Number.isFinite(ns) && ns > 0 ? Math.round((ns / 1_000_000) * 100) / 100 : 0;
@@ -124,6 +156,13 @@ export async function sampleEventLoopOnce(durationMs = 25): Promise<EventLoopSna
       sampledAt: Date.now(),
     };
   } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+    if (onAbort && signal) {
+      signal.removeEventListener("abort", onAbort);
+    }
     histogram.disable();
   }
 }
@@ -132,10 +171,14 @@ export function normalizePluginPerfRow(
   raw: HostPluginMetricLike,
   slowThresholdMs = DEFAULT_SLOW_CALL_THRESHOLD_MS,
 ): PluginPerfRow {
+  const invocations = raw.invocations ?? raw.calls;
+  const avgMs = raw.avgDurationMs ?? raw.avgMs;
+  const maxMs = raw.maxDurationMs ?? raw.maxMs;
+  const lastDurationMs = raw.lastDurationMs ?? 0;
   const derivedSlow =
     typeof raw.slowCalls === "number" && Number.isFinite(raw.slowCalls)
       ? Math.max(0, Math.floor(raw.slowCalls))
-      : raw.lastDurationMs > slowThresholdMs
+      : lastDurationMs > slowThresholdMs
         ? 1
         : 0;
   const throttledCount =
@@ -149,12 +192,12 @@ export function normalizePluginPerfRow(
 
   return {
     pluginId: redactString(String(raw.pluginId || "unknown"), 128),
-    invocations: Math.max(0, Math.floor(toFiniteNonNeg(raw.invocations))),
+    invocations: Math.max(0, Math.floor(toFiniteNonNeg(invocations))),
     errors: Math.max(0, Math.floor(toFiniteNonNeg(raw.errors))),
     timeouts: Math.max(0, Math.floor(toFiniteNonNeg(raw.timeouts))),
-    avgMs: toFiniteNonNeg(raw.avgDurationMs),
-    maxMs: toFiniteNonNeg(raw.maxDurationMs),
-    lastDurationMs: toFiniteNonNeg(raw.lastDurationMs),
+    avgMs: toFiniteNonNeg(avgMs),
+    maxMs: toFiniteNonNeg(maxMs),
+    lastDurationMs: toFiniteNonNeg(lastDurationMs),
     slowCalls: derivedSlow,
     throttled: throttledCount,
     circuitOpen: Boolean(raw.circuitOpen),
@@ -162,7 +205,13 @@ export function normalizePluginPerfRow(
   };
 }
 
-function collectHostPluginMetrics(service: HostPerfServiceLike | undefined): HostPluginMetricLike[] {
+function collectHostPluginMetrics(
+  service: HostPerfServiceLike | undefined,
+  snapshot: HostPerfSnapshotLike | undefined,
+): HostPluginMetricLike[] {
+  if (snapshot && Array.isArray(snapshot.plugins)) {
+    return [...snapshot.plugins];
+  }
   if (!service) return [];
   try {
     if (typeof service.listPluginMetrics === "function") {
@@ -206,6 +255,7 @@ export interface CapturePerfOptions {
   droppedIpcCount: number;
   slowThresholdMs?: number;
   sampleEventLoopMs?: number;
+  signal?: AbortSignal;
 }
 
 /**
@@ -219,16 +269,26 @@ export async function capturePerfSnapshot(
   const slowThresholdMs = options.slowThresholdMs ?? DEFAULT_SLOW_CALL_THRESHOLD_MS;
   const service = findHostPerfService(ctx);
 
+  let snapshot: HostPerfSnapshotLike | undefined;
   let eventLoop: EventLoopSnapshot | undefined;
   if (service) {
     try {
-      const raw =
-        typeof service.getEventLoopSnapshot === "function"
-          ? service.getEventLoopSnapshot()
-          : typeof service.getEventLoopStats === "function"
-            ? service.getEventLoopStats()
-            : undefined;
-      eventLoop = parseHostEventLoop(raw);
+      if (typeof service.getSnapshot === "function") {
+        const rawSnap = service.getSnapshot();
+        if (isPlainRecord(rawSnap)) {
+          snapshot = rawSnap as HostPerfSnapshotLike;
+          eventLoop = parseHostEventLoop(snapshot.eventLoopLag ?? snapshot.eventLoop);
+        }
+      }
+      if (!eventLoop) {
+        const raw =
+          typeof service.getEventLoopSnapshot === "function"
+            ? service.getEventLoopSnapshot()
+            : typeof service.getEventLoopStats === "function"
+              ? service.getEventLoopStats()
+              : undefined;
+        eventLoop = parseHostEventLoop(raw);
+      }
     } catch {
       eventLoop = undefined;
     }
@@ -236,7 +296,7 @@ export async function capturePerfSnapshot(
 
   if (!eventLoop && typeof options.sampleEventLoopMs === "number" && options.sampleEventLoopMs > 0) {
     try {
-      eventLoop = await sampleEventLoopOnce(options.sampleEventLoopMs);
+      eventLoop = await sampleEventLoopOnce(options.sampleEventLoopMs, options.signal);
     } catch {
       eventLoop = undefined;
     }
@@ -254,7 +314,7 @@ export async function capturePerfSnapshot(
   }
 
   const byPlugin = new Map<string, PluginPerfRow>();
-  for (const rawMetric of collectHostPluginMetrics(service)) {
+  for (const rawMetric of collectHostPluginMetrics(service, snapshot)) {
     if (!rawMetric || typeof rawMetric.pluginId !== "string") continue;
     const row = normalizePluginPerfRow(rawMetric, slowThresholdMs);
     byPlugin.set(row.pluginId, row);
@@ -369,7 +429,25 @@ export function exportDiagnosticsToFile(
   fileStamp?: string,
 ): { filePath: string; byteSize: number } {
   const exportsDir = resolve(dataDir, "exports");
-  mkdirSync(exportsDir, { recursive: true });
+  try {
+    const existing = lstatSync(exportsDir);
+    if (existing.isSymbolicLink()) {
+      throw new Error("Refusing to write diagnostics into a symlinked exports directory.");
+    }
+    if (!existing.isDirectory()) {
+      throw new Error("Diagnostic exports path exists and is not a directory.");
+    }
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT") {
+      throw err;
+    }
+    mkdirSync(exportsDir, { recursive: true });
+    const created = lstatSync(exportsDir);
+    if (created.isSymbolicLink()) {
+      throw new Error("Refusing to write diagnostics into a symlinked exports directory.");
+    }
+  }
 
   const stamp = (fileStamp ?? new Date().toISOString())
     .replace(/[^0-9A-Za-z_-]/g, "-")

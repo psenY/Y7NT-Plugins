@@ -1,0 +1,56 @@
+name: Bug 反馈
+description: 报告官方插件仓库中插件或构建/索引脚本的问题
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请确认未包含 Token、Cookie、密钥、真实 QQ 号等敏感信息。
+        如涉及安全漏洞，请改用 GitHub Security Advisories 私密报告。
+  - type: dropdown
+    id: plugin
+    attributes:
+      label: 涉及插件 / 模块
+      options:
+        - y7nt-bot-onebot11
+        - y7nt-essentials
+        - y7nt-anti-recall
+        - y7nt-style-studio
+        - y7nt-devtools
+        - y7nt-utilities
+        - 构建 / 校验脚本 / registry.json
+        - 其他
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: 环境版本
+      description: 操作系统、QQNT 版本、Y7NT 版本、插件版本与 Node.js 版本
+      placeholder: "Windows 11 / QQNT 9.9.33-51728 / Y7NT v0.10.2 / plugin v0.2.0 / Node 22"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 请简要说明发生了什么问题以及预期行为
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 启用插件 ...
+        2. 执行操作 ...
+        3. 观察到错误 ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 脱敏日志 / 错误信息
+      description: 可使用 y7nt-devtools 导出强制脱敏的诊断 JSON 后粘贴相关片段
+      render: text

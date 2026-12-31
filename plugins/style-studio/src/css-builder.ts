@@ -41,9 +41,29 @@ const SNIPPET_CLOSING_STYLE_RE = /<\s*\/\s*style\b/gi;
 const SNIPPET_EXPRESSION_RE = /expression\s*\(/gi;
 const SNIPPET_JS_SCHEME_RE = /(?:javascript|vbscript)\s*:/gi;
 const SNIPPET_UNSAFE_URL_RE =
-  /url\s*\(\s*(['"]?)\s*(?:https?|ftp|data|javascript|vbscript|blob):[^)]*\)/gi;
-const SNIPPET_REMOTE_IMPORT_RE =
-  /@import\s+(?:url\s*\(\s*)?['"]?\s*(?:https?|ftp|data|javascript|vbscript|\/\/)[^;]*;?/gi;
+  /url\s*\(\s*(['"]?)\s*(?:https?|ftp|file|data|javascript|vbscript|blob|\/\/)[^)]*\)/gi;
+const SNIPPET_IMAGE_SET_RE =
+  /(?:-webkit-)?image-set\s*\([^)]*(?:https?|ftp|file|data|javascript|vbscript|blob|\/\/)[^)]*\)/gi;
+const SNIPPET_ANY_IMPORT_RE =
+  /@import\s+(?!url\s*\(\s*['"]?local:\/\/\/|['"]local:\/\/\/)[^;]*;?/gi;
+const CSS_ESCAPE_RE = /\\([0-9a-fA-F]{1,6})\s?|\\([^\r\n\f0-9a-fA-F])/g;
+
+/**
+ * Decodes CSS backslash escape sequences for security token inspection so
+ * obfuscated tokens like `\75rl(...)`, `u\rl(...)`, or `\69mport` cannot bypass sanitization.
+ */
+function normalizeCssEscapesForCheck(css: string): string {
+  return css.replace(CSS_ESCAPE_RE, (_match, hex?: string, literal?: string) => {
+    if (hex) {
+      const code = Number.parseInt(hex, 16);
+      if (Number.isFinite(code) && code > 0 && code <= 0x10ffff) {
+        return String.fromCodePoint(code);
+      }
+      return "";
+    }
+    return literal ?? "";
+  });
+}
 
 export function sanitizeFontFamily(raw: string): string {
   if (typeof raw !== "string") return "";
@@ -233,10 +253,19 @@ export function sanitizeLocalWallpaperPath(raw: string): string {
  */
 export function sanitizeSnippetCss(rawCss: string): string {
   if (typeof rawCss !== "string") return "";
-  return rawCss
-    .replace(/\u0000/g, "")
+  const withoutNull = rawCss.replace(/\u0000/g, "");
+  // Normalize obfuscated backslash escapes only when they hide dangerous CSS tokens
+  const decodedCheck = normalizeCssEscapesForCheck(withoutNull);
+  const hasEscapedToken =
+    withoutNull !== decodedCheck &&
+    /(?:url\s*\(|@import\b|expression\s*\(|image-set\s*\(|(?:javascript|vbscript|file)\s*:)/i.test(
+      decodedCheck,
+    );
+  const normalized = hasEscapedToken ? decodedCheck : withoutNull;
+  return normalized
     .replace(SNIPPET_CLOSING_STYLE_RE, "/* blocked-style-close */")
-    .replace(SNIPPET_REMOTE_IMPORT_RE, "/* blocked-remote-import */")
+    .replace(SNIPPET_ANY_IMPORT_RE, "/* blocked-import */")
+    .replace(SNIPPET_IMAGE_SET_RE, "none")
     .replace(SNIPPET_UNSAFE_URL_RE, "none")
     .replace(SNIPPET_EXPRESSION_RE, "/* blocked-expression */(")
     .replace(SNIPPET_JS_SCHEME_RE, "blocked:");

@@ -129,11 +129,175 @@ export class ActionDispatcher {
     if (!syncRes.ok) return syncRes;
     try {
       const value = await Promise.resolve(syncRes.value);
+      const nativeErr = checkNativeResultError(value);
+      if (nativeErr !== undefined) {
+        return { ok: false, response: failResponse(1200, nativeErr) };
+      }
       return { ok: true, value };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return { ok: false, response: failResponse(1200, msg) };
     }
+  }
+
+  private async resolveUid(userId: number): Promise<string> {
+    const uinStr = String(userId);
+    const cached = this.deps.cache.getUid(uinStr);
+    if (cached) return cached;
+
+    for (const serviceName of ["UixConvert", "NodeIKernelUixConvertService", "uixConvert"]) {
+      const svc = this.deps.ctx.native.getService(serviceName);
+      if (!svc) continue;
+      const method = findCallableMethod(svc, ["getUid"]);
+      if (!method) continue;
+      try {
+        const res = await Promise.resolve(svc.call(method, [[uinStr]], { origin: "bot" }));
+        const mapped = extractIdConversionValue(res, uinStr, ["uidInfo", "uids", "data"]);
+        if (mapped) {
+          this.deps.cache.set(uinStr, mapped);
+          return mapped;
+        }
+      } catch {
+        // Fallback to cache/raw uin if conversion service fails.
+      }
+    }
+    return this.deps.cache.resolveUidOrSelf(userId);
+  }
+
+  private async resolveUin(uid: string): Promise<number> {
+    const trimmed = uid.trim();
+    if (!trimmed) return 0;
+    const cached = this.deps.cache.getUin(trimmed);
+    if (cached) return parseSafeUin(cached);
+    if (/^\d+$/.test(trimmed)) return parseSafeUin(trimmed);
+
+    for (const serviceName of ["UixConvert", "NodeIKernelUixConvertService", "uixConvert"]) {
+      const svc = this.deps.ctx.native.getService(serviceName);
+      if (!svc) continue;
+      const method = findCallableMethod(svc, ["getUin"]);
+      if (!method) continue;
+      try {
+        const res = await Promise.resolve(svc.call(method, [[trimmed]], { origin: "bot" }));
+        const mapped = extractIdConversionValue(res, trimmed, ["uinInfo", "uins", "data"]);
+        const parsed = mapped ? parseSafeUin(mapped) : 0;
+        if (parsed > 0) {
+          this.deps.cache.set(parsed, trimmed);
+          return parsed;
+        }
+      } catch {
+        // Ignore conversion errors and fall back to 0.
+      }
+    }
+    return 0;
+  }
+
+  private async resolveActionPeer(
+    params: Record<string, unknown>,
+    cached?: { chatType: number; peerUid: string },
+  ): Promise<{ chatType: number; peerUid: string; guildId: string } | undefined> {
+    if (cached && cached.peerUid) {
+      return { chatType: cached.chatType, peerUid: cached.peerUid, guildId: "" };
+    }
+    const groupId = readPositiveInt(params.group_id);
+    if (groupId !== undefined) {
+      return { chatType: NT_CHAT_TYPE.GROUP, peerUid: String(groupId), guildId: "" };
+    }
+    const userId = readPositiveInt(params.user_id);
+    if (userId !== undefined) {
+      const peerUid = await this.resolveUid(userId);
+      return { chatType: NT_CHAT_TYPE.C2C, peerUid, guildId: "" };
+    }
+    return undefined;
+  }
+
+  private async fetchBuddyList(
+    noCache: boolean,
+  ): Promise<{ ok: true; value: unknown } | { ok: false; response: OneBotActionResponse<null> }> {
+    const serviceNames = ["buddy", "NodeIKernelBuddyService", "buddyService"] as const;
+    let foundService: KernelServiceProxy | undefined;
+    let foundServiceName = "";
+    for (const name of serviceNames) {
+      const svc = this.deps.ctx.native.getService(name);
+      if (svc) {
+        foundService = svc;
+        foundServiceName = name;
+        break;
+      }
+    }
+    if (!foundService) {
+      return {
+        ok: false,
+        response: failResponse(
+          1404,
+          `native method unavailable (${serviceNames.join("|")}).(getBuddyList|getBuddyListV2)`,
+        ),
+      };
+    }
+
+    const hasV1 = Boolean(findCallableMethod(foundService, ["getBuddyList"]));
+    const hasV2 = Boolean(findCallableMethod(foundService, ["getBuddyListV2"]));
+    if (!hasV1 && !hasV2) {
+      return {
+        ok: false,
+        response: failResponse(
+          1404,
+          `native method unavailable (${foundServiceName}).(getBuddyList|getBuddyListV2)`,
+        ),
+      };
+    }
+
+    const invokeMethod = async (
+      method: string,
+      args: readonly unknown[],
+    ): Promise<{ ok: true; value: unknown } | { ok: false; error: string }> => {
+      try {
+        const value = await Promise.resolve(foundService.call(method, args, { origin: "bot" }));
+        const nativeErr = checkNativeResultError(value);
+        if (nativeErr !== undefined) {
+          return { ok: false, error: nativeErr };
+        }
+        return { ok: true, value };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    };
+
+    const callV2Fallback = async (): Promise<
+      { ok: true; value: unknown } | { ok: false; response: OneBotActionResponse<null> }
+    > => {
+      const v2Three = await invokeMethod("getBuddyListV2", [noCache, 0, ""]);
+      if (v2Three.ok) {
+        return { ok: true, value: v2Three.value };
+      }
+      if (isArgCountMismatchError(v2Three.error)) {
+        const v2One = await invokeMethod("getBuddyListV2", [noCache]);
+        if (v2One.ok) return { ok: true, value: v2One.value };
+        return { ok: false, response: failResponse(1200, v2One.error) };
+      }
+      return { ok: false, response: failResponse(1200, v2Three.error) };
+    };
+
+    if (hasV1) {
+      const v1Res = await invokeMethod("getBuddyList", [noCache]);
+      if (v1Res.ok) {
+        if (hasBuddyListKey(v1Res.value) || !hasV2) {
+          return { ok: true, value: v1Res.value };
+        }
+        // Live QQNT 9.9.x: getBuddyList(noCache) may resolve { result: 0, errMsg: "" } without list key
+        return callV2Fallback();
+      }
+      if (hasV2) {
+        return callV2Fallback();
+      }
+      if (isArgCountMismatchError(v1Res.error)) {
+        const v1Three = await invokeMethod("getBuddyList", [noCache, 0, ""]);
+        if (v1Three.ok) return { ok: true, value: v1Three.value };
+        return { ok: false, response: failResponse(1200, v1Three.error) };
+      }
+      return { ok: false, response: failResponse(1200, v1Res.error) };
+    }
+
+    return callV2Fallback();
   }
 
   private async sendMessageInternal(
@@ -144,7 +308,8 @@ export class ActionDispatcher {
     const loginErr = this.requireLogin();
     if (loginErr) return loginErr;
 
-    const peerUid = this.deps.cache.resolveUidOrSelf(targetId);
+    const peerUid =
+      chatType === NT_CHAT_TYPE.GROUP ? String(targetId) : await this.resolveUid(targetId);
     const peer = {
       chatType,
       peerUid,
@@ -255,11 +420,10 @@ export class ActionDispatcher {
       if (loginErr) return loginErr;
 
       const cached = this.deps.cache.getMessage(msgId);
-      const peer = {
-        chatType: cached?.chatType ?? NT_CHAT_TYPE.GROUP,
-        peerUid: cached?.peerUid ?? "",
-        guildId: "",
-      };
+      const peer = await this.resolveActionPeer(params, cached);
+      if (!peer) {
+        return failResponse(1404, "cannot resolve message peer; provide group_id or user_id");
+      }
       const res = await this.callServiceAsync(
         ["msg", "NodeIKernelMsgService", "msgService"],
         ["recallMsg"],
@@ -291,10 +455,14 @@ export class ActionDispatcher {
         });
       }
 
+      const peer = await this.resolveActionPeer(params);
+      if (!peer) {
+        return failResponse(1404, "message not found and peer cannot be resolved");
+      }
       const res = await this.callServiceAsync(
         ["msg", "NodeIKernelMsgService", "msgService"],
         ["getMsgsByMsgId"],
-        [{ chatType: NT_CHAT_TYPE.GROUP, peerUid: "", guildId: "" }, [msgId]],
+        [peer, [msgId]],
       );
       if (!res.ok) return res.response;
       const list = extractArray(res.value, ["msgList"]);
@@ -325,10 +493,15 @@ export class ActionDispatcher {
       const loginErr = this.requireLogin();
       if (loginErr) return loginErr;
 
+      const cached = this.deps.cache.getMessage(id);
+      const peer = await this.resolveActionPeer(params, cached);
+      if (!peer) {
+        return failResponse(1404, "cannot resolve forward message peer; provide group_id or user_id");
+      }
       const res = await this.callServiceAsync(
         ["msg", "NodeIKernelMsgService", "msgService"],
         ["getMultiMsg"],
-        [{ chatType: NT_CHAT_TYPE.GROUP, peerUid: "", guildId: "" }, id, id],
+        [peer, id, id],
       );
       if (!res.ok) return res.response;
       const list = extractArray(res.value, ["msgList", "messages"]);
@@ -361,7 +534,7 @@ export class ActionDispatcher {
       const loginErr = this.requireLogin();
       if (loginErr) return loginErr;
 
-      const uid = this.deps.cache.resolveUidOrSelf(userId);
+      const uid = await this.resolveUid(userId);
       const res = await this.callServiceAsync(
         ["profileLike", "NodeIKernelProfileLikeService", "profile"],
         ["setBuddyProfileLike"],
@@ -382,7 +555,7 @@ export class ActionDispatcher {
       const loginErr = this.requireLogin();
       if (loginErr) return loginErr;
 
-      const uid = this.deps.cache.resolveUidOrSelf(userId);
+      const uid = await this.resolveUid(userId);
       const res = await this.callServiceAsync(
         ["group", "NodeIKernelGroupService", "groupService"],
         ["kickMember", "kickMemberV2"],
@@ -406,7 +579,7 @@ export class ActionDispatcher {
       const loginErr = this.requireLogin();
       if (loginErr) return loginErr;
 
-      const uid = this.deps.cache.resolveUidOrSelf(userId);
+      const uid = await this.resolveUid(userId);
       const res = await this.callServiceAsync(
         ["group", "NodeIKernelGroupService", "groupService"],
         ["setMemberShutUp"],
@@ -444,7 +617,7 @@ export class ActionDispatcher {
       const loginErr = this.requireLogin();
       if (loginErr) return loginErr;
 
-      const uid = this.deps.cache.resolveUidOrSelf(userId);
+      const uid = await this.resolveUid(userId);
       const res = await this.callServiceAsync(
         ["group", "NodeIKernelGroupService", "groupService"],
         ["modifyMemberRole"],
@@ -465,7 +638,7 @@ export class ActionDispatcher {
       const loginErr = this.requireLogin();
       if (loginErr) return loginErr;
 
-      const uid = this.deps.cache.resolveUidOrSelf(userId);
+      const uid = await this.resolveUid(userId);
       const res = await this.callServiceAsync(
         ["group", "NodeIKernelGroupService", "groupService"],
         ["modifyMemberCardName"],
@@ -522,7 +695,7 @@ export class ActionDispatcher {
       const loginErr = this.requireLogin();
       if (loginErr) return loginErr;
 
-      const uid = this.deps.cache.resolveUidOrSelf(userId);
+      const uid = await this.resolveUid(userId);
       const res = await this.callServiceAsync(
         ["group", "NodeIKernelGroupService", "groupService"],
         ["modifyMemberSpecialTitle", "setMemberSpecialTitle"],
@@ -577,7 +750,7 @@ export class ActionDispatcher {
       const loginErr = this.requireLogin();
       if (loginErr) return loginErr;
 
-      const uid = this.deps.cache.resolveUidOrSelf(userId);
+      const uid = await this.resolveUid(userId);
       const res = await this.callServiceAsync(
         ["profile", "NodeIKernelProfileService", "profileService"],
         ["getUserDetailInfo", "fetchBuddyInfo"],
@@ -597,36 +770,37 @@ export class ActionDispatcher {
     });
 
     // 22. get_friend_list
-    map.set("get_friend_list", async () => {
+    map.set("get_friend_list", async (params) => {
       const loginErr = this.requireLogin();
       if (loginErr) return loginErr;
 
-      const res = await this.callServiceAsync(
-        ["buddy", "NodeIKernelBuddyService", "buddyService"],
-        ["getBuddyList", "getBuddyListV2"],
-        [false],
-      );
+      const noCache = params.no_cache === true;
+      const res = await this.fetchBuddyList(noCache);
       if (!res.ok) return res.response;
-      const rawList = extractArray(res.value, ["buddyList", "friends", "data"]);
-      const friends = rawList
-        .filter((item): item is Record<string, unknown> => isRecord(item))
-        .map((item) => {
-          const uin = parseSafeUin(
-            typeof item.uin === "string" || typeof item.uin === "number"
-              ? item.uin
-              : typeof item.user_id === "string" || typeof item.user_id === "number"
-                ? item.user_id
-                : undefined,
-          );
-          if (typeof item.uid === "string" && uin > 0) {
-            this.deps.cache.set(uin, item.uid);
-          }
-          return {
-            user_id: uin,
-            nickname: readStringField(item, ["nick", "nickname"]) || String(uin),
-            remark: readStringField(item, ["remark"]) || "",
-          };
+      const rawList = extractBuddyList(res.value);
+      const friends: Array<{ user_id: number; nickname: string; remark: string }> = [];
+      for (const item of rawList) {
+        if (!isRecord(item)) continue;
+        let uin = parseSafeUin(
+          typeof item.uin === "string" || typeof item.uin === "number"
+            ? item.uin
+            : typeof item.user_id === "string" || typeof item.user_id === "number"
+              ? item.user_id
+              : undefined,
+        );
+        const uid = typeof item.uid === "string" ? item.uid.trim() : "";
+        if (uin <= 0 && uid) {
+          uin = await this.resolveUin(uid);
+        }
+        if (uid && uin > 0) {
+          this.deps.cache.set(uin, uid);
+        }
+        friends.push({
+          user_id: uin,
+          nickname: readStringField(item, ["nick", "nickname"]) || String(uin),
+          remark: readStringField(item, ["remark"]) || "",
         });
+      }
       return okResponse(friends);
     });
 
@@ -637,7 +811,7 @@ export class ActionDispatcher {
       const loginErr = this.requireLogin();
       if (loginErr) return loginErr;
 
-      const uid = this.deps.cache.resolveUidOrSelf(userId);
+      const uid = await this.resolveUid(userId);
       const res = await this.callServiceAsync(
         ["buddy", "NodeIKernelBuddyService", "buddyService"],
         ["delBuddy"],
@@ -711,7 +885,7 @@ export class ActionDispatcher {
       const loginErr = this.requireLogin();
       if (loginErr) return loginErr;
 
-      const uid = this.deps.cache.resolveUidOrSelf(userId);
+      const uid = await this.resolveUid(userId);
       const res = await this.callServiceAsync(
         ["group", "NodeIKernelGroupService", "groupService"],
         ["getMemberInfo"],
@@ -799,7 +973,7 @@ export class ActionDispatcher {
         : groupId !== undefined
           ? { chatType: NT_CHAT_TYPE.GROUP, peerUid: String(groupId), guildId: "" }
           : userId !== undefined
-            ? { chatType: NT_CHAT_TYPE.C2C, peerUid: this.deps.cache.resolveUidOrSelf(userId), guildId: "" }
+            ? { chatType: NT_CHAT_TYPE.C2C, peerUid: await this.resolveUid(userId), guildId: "" }
             : undefined;
       if (!peer) return failResponse(1400, "missing group_id, user_id, or message_id");
 
@@ -939,7 +1113,7 @@ export class ActionDispatcher {
       const loginErr = this.requireLogin();
       if (loginErr) return loginErr;
 
-      const uid = this.deps.cache.resolveUidOrSelf(userId);
+      const uid = await this.resolveUid(userId);
       const res = await this.callServiceAsync(
         ["msg", "NodeIKernelMsgService", "msgService"],
         ["sendPoke", "sendGroupPoke"],
@@ -956,7 +1130,7 @@ export class ActionDispatcher {
       const loginErr = this.requireLogin();
       if (loginErr) return loginErr;
 
-      const uid = this.deps.cache.resolveUidOrSelf(userId);
+      const uid = await this.resolveUid(userId);
       const res = await this.callServiceAsync(
         ["msg", "NodeIKernelMsgService", "msgService"],
         ["sendPoke", "sendFriendPoke"],
@@ -1052,6 +1226,78 @@ function extractReturnedMsgId(value: unknown): string {
     }
   }
   return String(Date.now());
+}
+
+function checkNativeResultError(value: unknown): string | undefined {
+  if (!isRecord(value)) return undefined;
+  if (typeof value.result === "number" && value.result !== 0) {
+    const errMsg =
+      typeof value.errMsg === "string" && value.errMsg.trim().length > 0
+        ? value.errMsg.trim()
+        : typeof value.message === "string" && value.message.trim().length > 0
+          ? value.message.trim()
+          : `native error code ${value.result}`;
+    return `${errMsg} (result=${value.result})`;
+  }
+  return undefined;
+}
+
+function isArgCountMismatchError(errorMessage: string): boolean {
+  return /argc|argument|arg count|wrong number of args|too few arguments|expected\s+\d+/i.test(
+    errorMessage,
+  );
+}
+
+function hasBuddyListKey(value: unknown): boolean {
+  if (Array.isArray(value)) return true;
+  if (!isRecord(value)) return false;
+  return (
+    Array.isArray(value.buddyList) ||
+    Array.isArray(value.friends) ||
+    Array.isArray(value.data) ||
+    Array.isArray(value.categoryList)
+  );
+}
+
+function extractBuddyList(value: unknown): unknown[] {
+  const direct = extractArray(value, ["buddyList", "friends", "data"]);
+  if (direct.length > 0) return direct;
+  if (isRecord(value) && Array.isArray(value.categoryList)) {
+    const collected: unknown[] = [];
+    for (const cat of value.categoryList) {
+      if (isRecord(cat) && Array.isArray(cat.buddyList)) {
+        collected.push(...cat.buddyList);
+      }
+    }
+    return collected;
+  }
+  return direct;
+}
+
+function extractIdConversionValue(
+  response: unknown,
+  key: string,
+  containerKeys: readonly string[],
+): string | undefined {
+  if (response instanceof Map) {
+    const direct = response.get(key);
+    return typeof direct === "string" && direct.trim().length > 0 ? direct.trim() : undefined;
+  }
+  if (!isRecord(response)) return undefined;
+  if (typeof response[key] === "string" && response[key].trim().length > 0) {
+    return response[key].trim();
+  }
+  for (const containerKey of containerKeys) {
+    const container = response[containerKey];
+    if (container instanceof Map) {
+      const hit = container.get(key);
+      if (typeof hit === "string" && hit.trim().length > 0) return hit.trim();
+    } else if (isRecord(container)) {
+      const hit = container[key];
+      if (typeof hit === "string" && hit.trim().length > 0) return hit.trim();
+    }
+  }
+  return undefined;
 }
 
 function extractArray(value: unknown, keys: readonly string[]): unknown[] {

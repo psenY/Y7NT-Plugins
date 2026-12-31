@@ -110,7 +110,7 @@ function buildSettingsFields(): SettingsSchemaField[] {
       key: "wallpaperPath",
       type: "string",
       title: "本地壁纸路径",
-      description: "仅支持本地图片路径或 local:// URL",
+      description: "仅支持本地图片路径或 local:/// URL",
       default: DEFAULT_STYLE_CONFIG.wallpaperPath,
       maxLength: 512,
     },
@@ -204,6 +204,7 @@ export class StyleStudioController {
   private readonly ctx: PluginContext<StyleStudioConfig>;
   private readonly disposers: EffectDisposer[] = [];
   private safeModeReset = false;
+  private configListenerAttached = false;
   private disposed = false;
 
   constructor(ctx: PluginContext<StyleStudioConfig>, options: StyleStudioControllerOptions = {}) {
@@ -341,7 +342,9 @@ export class StyleStudioController {
       const safePatch = sanitizeConfigPatch(partial);
       this.safeModeReset = false;
       await this.ctx.config.patch(safePatch);
-      this.broadcast();
+      if (!this.configListenerAttached) {
+        this.broadcast();
+      }
       return { ok: true, state: this.buildState() };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -407,7 +410,11 @@ export class StyleStudioController {
         this.broadcast();
       }
     });
-    this.disposers.push(unbindConfig);
+    this.configListenerAttached = true;
+    this.disposers.push(() => {
+      this.configListenerAttached = false;
+      void unbindConfig();
+    });
 
     const unbindWindow = this.ctx.electron.onWindowCreated((win) => {
       if (!this.disposed) {
@@ -439,6 +446,13 @@ export class StyleStudioController {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    // Broadcast a clear-only payload without mutating saved config so injected CSS is removed on deactivate.
+    try {
+      this.broadcast(undefined, true);
+    } catch {
+      // Best-effort clear broadcast during teardown.
+    }
+    this.configListenerAttached = false;
     while (this.disposers.length > 0) {
       const dispose = this.disposers.pop();
       if (!dispose) continue;

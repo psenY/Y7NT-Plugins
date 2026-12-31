@@ -142,6 +142,7 @@ export function mountEssentialsMain(
   const pinController = new WindowPinController();
   let currentConfig: EssentialsConfig = normalizeConfig(ctx.config.get());
   let featureDisposers: EffectDisposer[] = [];
+  let reloadQueue: Promise<void> = Promise.resolve();
   let disposed = false;
 
   const resolveWindowById = (windowId: number): PinnableWindow | undefined => {
@@ -278,17 +279,27 @@ export function mountEssentialsMain(
     }
     const normalized = normalizeConfig(next);
     currentConfig = normalized;
-    void runLifo(featureDisposers).then(() => {
-      if (disposed) {
-        return;
-      }
-      applySubFeatures(normalized);
-      for (const win of ctx.electron.listWindows()) {
-        if (!win.isDestroyed()) {
-          win.send(ESSENTIALS_IPC_CHANNELS.CONFIG_UPDATED, { ...normalized });
+    reloadQueue = reloadQueue
+      .then(async () => {
+        if (disposed) {
+          return;
         }
-      }
-    });
+        await runLifo(featureDisposers);
+        if (disposed) {
+          return;
+        }
+        applySubFeatures(normalized);
+        for (const win of ctx.electron.listWindows()) {
+          if (!win.isDestroyed()) {
+            win.send(ESSENTIALS_IPC_CHANNELS.CONFIG_UPDATED, { ...normalized });
+          }
+        }
+      })
+      .catch((err) => {
+        ctx.logger.warn("Failed reloading y7nt-essentials config", {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
   });
 
   const teardown: EffectDisposer = async () => {
@@ -297,6 +308,7 @@ export function mountEssentialsMain(
     }
     disposed = true;
     await offConfigChange();
+    await reloadQueue;
     await runLifo(featureDisposers);
   };
 

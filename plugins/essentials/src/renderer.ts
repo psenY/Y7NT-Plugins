@@ -133,21 +133,67 @@ export function mountEssentialsRenderer(
     }
 
     // 2. Markdown renderer MutationObserver ONLY on message container
+    //    If the container isn't mounted yet (e.g. login -> main SPA transition),
+    //    use a bounded lazy observer and disconnect it immediately once attached.
     if (config.markdownRender) {
+      const mountMarkdownOn = (target: Element): void => {
+        featureDisposers.push(
+          attachMarkdownObserver({
+            enabled: true,
+            document: doc,
+            messageContainer: target,
+            copyText: options.copyText,
+            MutationObserverCtor: options.MutationObserverCtor,
+          }),
+        );
+      };
+
       const container =
         options.messageContainer !== undefined
           ? options.messageContainer
           : resolveMessageContainer(doc);
       if (container) {
-        featureDisposers.push(
-          attachMarkdownObserver({
-            enabled: true,
-            document: doc,
-            messageContainer: container,
-            copyText: options.copyText,
-            MutationObserverCtor: options.MutationObserverCtor,
-          }),
-        );
+        mountMarkdownOn(container);
+      } else if (options.messageContainer === undefined) {
+        const ObserverCtor =
+          options.MutationObserverCtor ??
+          (typeof MutationObserver === "function" ? MutationObserver : undefined);
+        const observeRoot = doc.body ?? doc.documentElement;
+        if (ObserverCtor && observeRoot) {
+          let lazyDisposed = false;
+          let attached = false;
+          let mutationCount = 0;
+          const MAX_LAZY_MUTATIONS = 500;
+          let lazyObserver: MutationObserver | undefined;
+          const stopLazyObserver = (): void => {
+            if (lazyObserver) {
+              lazyObserver.disconnect();
+              lazyObserver = undefined;
+            }
+          };
+          lazyObserver = new ObserverCtor(() => {
+            if (lazyDisposed || disposed || attached) {
+              stopLazyObserver();
+              return;
+            }
+            mutationCount++;
+            const found = resolveMessageContainer(doc);
+            if (found) {
+              attached = true;
+              stopLazyObserver();
+              mountMarkdownOn(found);
+              return;
+            }
+            if (mutationCount >= MAX_LAZY_MUTATIONS) {
+              stopLazyObserver();
+            }
+          });
+          lazyObserver.observe(observeRoot, { childList: true, subtree: true });
+          featureDisposers.push(() => {
+            lazyDisposed = true;
+            stopLazyObserver();
+          });
+        }
       }
     }
 

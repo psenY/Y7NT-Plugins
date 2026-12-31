@@ -1,6 +1,6 @@
 {
   "name": "y7nt-anti-recall",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "private": true,
   "description": "官方仓库仅本地防撤回插件",
   "type": "module",

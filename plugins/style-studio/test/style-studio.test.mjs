@@ -397,7 +397,7 @@ describe("manifest & Tier 0 SAFE compliance", () => {
     const manifest = JSON.parse(readFileSync(join(PLUGIN_DIR, "manifest.json"), "utf8"));
     assert.equal(manifest.manifestVersion, 2);
     assert.equal(manifest.id, "y7nt-style-studio");
-    assert.equal(manifest.version, "0.2.0");
+    assert.equal(manifest.version, "1.0.0");
     assert.equal(manifest.license, "MIT");
     assert.equal(manifest.securityProfile, "safe");
     assert.equal(manifest.category, "theme");
@@ -879,5 +879,34 @@ describe("main lifecycle, IPC handlers, preload bridge & renderer UI", () => {
     disposeRuntime();
     assert.equal(win.listenerCount("keydown"), 0);
     assert.equal(updateListeners.size, 0);
+  });
+
+  it("blocks hardened CSS bypass vectors, clears injected styles on dispose, and avoids duplicate updateConfig broadcast", async () => {
+    const sanitized = mainMod.sanitizeSnippetCss([
+      'a { background: url("//evil.example/a.png"); }',
+      'b { background: url("file:///C:/secret.png"); }',
+      'c { background: image-set("https://evil.example/b.png" 1x); }',
+      '@import url("file:///etc/passwd");',
+      '@import "./relative.css";',
+      'd { background: \\75rl("https://evil.example/c.png"); }',
+      'e { color: red; }',
+    ].join("\n"));
+    assert.equal(/evil\.example/i.test(sanitized), false);
+    assert.equal(/file:\/\//i.test(sanitized), false);
+    assert.equal(/relative\.css/i.test(sanitized), false);
+    assert.ok(sanitized.includes("color: red"));
+
+    const dataDir = join(workDir, "wave2-ss");
+    const mock = createMockContext(dataDir);
+    await mainMod.activate(mock.ctx, { ipcMain: mock.ipcMain });
+    const beforeCount = mock.mainWin.sent.length;
+    await mainMod.getActiveController().updateConfig({ fontSizePx: 16 });
+    assert.equal(mock.mainWin.sent.length - beforeCount, 1, "updateConfig must not double-broadcast");
+
+    mainMod.deactivate();
+    const lastSent = mock.mainWin.sent[mock.mainWin.sent.length - 1];
+    assert.equal(lastSent.args[0].reset, true);
+    assert.deepEqual(lastSent.args[0].styles, []);
+    assert.equal(mock.ctx.config.get().fontSizePx, 16, "dispose clear must not mutate saved config");
   });
 });

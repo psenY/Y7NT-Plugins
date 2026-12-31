@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "y7nt-devtools",
   "name": "调试与性能面板",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "description": "官方仓库标准权限调试与性能面板：按需定向 IPC 抓包、性能瀑布流视图与强制脱敏诊断导出。",
   "author": "Y7NT Contributors",
   "license": "MIT",
