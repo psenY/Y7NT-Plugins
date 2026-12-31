@@ -17,7 +17,7 @@
 - 所有发布包均由 [`scripts/zip.mjs`](./scripts/zip.mjs) 通过纯 Node 确定性打包生成（压缩方式 `0` / STORE、按 UTF-8 路径排序、固定 DOS 时间戳 `1980-01-01 00:00:00`、统一文件权限 `0644`）。
 - 同一版本在 Windows 与 Linux 上构建出的 ZIP 归档具有完全一致的 SHA-256 摘要。
 - [`registry.json`](./registry.json) 的每个条目都固定记录 `sha256` 与 `sizeBytes`；`scripts/verify-registry.mjs` 与 Y7NT 宿主安装器在解包前均执行严格核对，**任意不一致都会立即拒绝安装**。
-- 镜像加速预设（`gh-proxy`、`ghfast`、`ghproxy.net` 或自定义 `https://` 前缀）**仅负责传输加速**；遇 SHA-256 校验失败时**绝不自动切换镜像或降级跳过校验**。
+- 镜像加速预设（直连 GitHub `direct`、`gh-proxy`、`ghfast`、`ghproxy.net` 或自定义 `https://` 前缀）**仅负责传输加速**；遇 SHA-256 校验失败时**绝不自动切换镜像或降级跳过校验**。
 - 每个 GitHub Release 均附带 `release-assets/checksums.txt` 供用户独立校验。
 
 ## OneBot v11 `bot` 模式安全边界
