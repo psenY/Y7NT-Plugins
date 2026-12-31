@@ -1,8 +1,8 @@
 {
   "name": "y7nt-devtools",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Official Tier 0 SAFE developer and performance studio plugin for Y7NT",
+  "description": "官方仓库标准权限调试与性能面板插件",
   "type": "module",
   "license": "MIT",
   "engines": {

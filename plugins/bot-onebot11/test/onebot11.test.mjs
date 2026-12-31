@@ -64,7 +64,10 @@ function createMockContext(options = {}) {
         handler(args, { service: serviceName, event: eventName, origin, timestamp: Date.now() });
       }
     },
-    getSubscriberCount() {
+    getSubscriberCount(serviceName, eventName) {
+      if (serviceName && eventName) {
+        return hubListeners.get(`${serviceName}:${eventName}`)?.size ?? 0;
+      }
       let total = 0;
       for (const s of hubListeners.values()) total += s.size;
       return total;
@@ -87,7 +90,7 @@ function createMockContext(options = {}) {
       manifestVersion: 2,
       id: "y7nt-bot-onebot11",
       name: "OneBot v11",
-      version: "0.1.0",
+      version: "0.2.0",
     },
     mode: "headless",
     paths: {
@@ -585,7 +588,7 @@ test("All 40 OneBot v11 actions: happy path, origin:'bot', 1400, 1404, 1501", as
     cache,
     getConfig: () => mock.ctx.config.get(),
     getSelfInfo: () => ({ userId: 10001, nickname: "TestBot", uid: "u_self" }),
-    version: "0.1.0",
+    version: "0.2.0",
   });
 
   const actionNames = dispatcher.listActions();
@@ -665,7 +668,7 @@ test("All 40 OneBot v11 actions: happy path, origin:'bot', 1400, 1404, 1501", as
     cache,
     getConfig: () => emptyMock.ctx.config.get(),
     getSelfInfo: () => ({ userId: 10001, nickname: "TestBot" }),
-    version: "0.1.0",
+    version: "0.2.0",
   });
   const missingNative = await emptyDispatcher.dispatch("get_friend_list", {});
   assert.equal(missingNative.status, "failed");
@@ -705,12 +708,19 @@ test("Events: all message, notice, request, meta_event types, dedup, error isola
 
   // Bot-origin message must be ignored by hub subscription
   mock.hub.dispatch(
-    "msg",
+    "NodeIKernelMsgService",
     "onRecvMsg",
     [[{ msgId: "bot-echo-1", chatType: 1, peerUin: "20002", senderUin: "10001", elements: [{ textElement: { content: "self" } }] }]],
     "bot",
   );
   assert.equal(received.length, 0);
+
+  // Verify no duplicate alias subscriptions were registered for onRecvMsg
+  assert.equal(
+    mock.hub.getSubscriberCount("NodeIKernelMsgService", "onRecvMsg"),
+    1,
+    "Should subscribe once to canonical NodeIKernelMsgService",
+  );
 
   // Normal kernel message (plus duplicate)
   const rawMsg = {
@@ -723,7 +733,7 @@ test("Events: all message, notice, request, meta_event types, dedup, error isola
     msgTime: 1700000100,
     elements: [{ textElement: { content: "hello" } }],
   };
-  mock.hub.dispatch("msg", "onRecvMsg", [[rawMsg, rawMsg]], "kernel");
+  mock.hub.dispatch("NodeIKernelMsgService", "onRecvMsg", [[rawMsg, rawMsg]], "kernel");
   assert.equal(received.length, 1);
   assert.equal(received[0].post_type, "message");
   assert.equal(received[0].message_type, "group");
@@ -877,7 +887,7 @@ test("HTTP API & Forward WS transports: auth (401/403/200), echo RPC, slow-consu
     // Broadcast skips slow consumer
     const slowBefore = slowWs.sent.length;
     mock.hub.dispatch(
-      "msg",
+      "NodeIKernelMsgService",
       "onRecvMsg",
       [[{ msgId: "bcast-1", chatType: 1, peerUin: "20002", senderUin: "20002", elements: [{ textElement: { content: "ping" } }] }]],
       "kernel",
@@ -899,7 +909,7 @@ test("Reverse WS client connects with auth headers, handles RPC echo, and reconn
     cache,
     getConfig: () => mock.ctx.config.get(),
     getSelfInfo: () => ({ userId: 10001, nickname: "TestBot" }),
-    version: "0.1.0",
+    version: "0.2.0",
   });
   await mock.ctx.config.patch({
     accessToken: "rws-token",
@@ -978,7 +988,7 @@ test("Webhook POST: HMAC-SHA1 X-Signature, retry on 500, and body cancel", async
     cache,
     getConfig: () => mock.ctx.config.get(),
     getSelfInfo: () => ({ userId: 10001, nickname: "TestBot" }),
-    version: "0.1.0",
+    version: "0.2.0",
   });
   const transports = new onebot.TransportManager({
     ctx: mock.ctx,

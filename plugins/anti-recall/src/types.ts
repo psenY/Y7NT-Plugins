@@ -20,6 +20,8 @@ export const IPC_UI_CHANNELS = {
 export const TARGET_INBOUND_CHANNELS = [
   "IPC_DOWN_2",
   "RM_IPC_TO_RENDERER",
+  "RM_IPCFROM_MAIN2",
+  "RM_IPCFROM_MAIN1",
   "nodeIKernelMsgListener/onRecvMsg",
   "nodeIKernelMsgListener/onRecvActiveMsg",
   "nodeIKernelMsgListener/onMsgInfoListUpdate",

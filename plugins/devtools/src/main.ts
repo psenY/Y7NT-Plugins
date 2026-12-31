@@ -53,13 +53,9 @@ function extractIpcMain(mod: unknown): IpcMainLike | undefined {
   return candidate as unknown as IpcMainLike;
 }
 
-async function resolveHostIpcMain(): Promise<IpcMainLike | undefined> {
-  if (typeof process.versions.electron !== "string") {
-    return undefined;
-  }
+function resolveHostIpcMain(): IpcMainLike | undefined {
   try {
-    const moduleName = "electron";
-    const mod: unknown = await import(moduleName);
+    const mod = require("electron") as unknown;
     return extractIpcMain(mod);
   } catch {
     return undefined;
@@ -71,7 +67,7 @@ function buildSettingsFields(): SettingsSchemaField[] {
     {
       key: "maxEntries",
       type: "integer",
-      title: "环形缓冲区上限 (Max Entries)",
+      title: "环形缓冲区上限",
       description: "IPC 抓取环形缓冲区的最大记录条数（O(1) 覆盖最旧记录），范围 50-5000",
       default: DEFAULT_DEVTOOLS_CONFIG.maxEntries,
       minimum: MIN_ENTRIES,
@@ -80,14 +76,14 @@ function buildSettingsFields(): SettingsSchemaField[] {
     {
       key: "redactSecrets",
       type: "boolean",
-      title: "自动脱敏敏感信息 (Redact Secrets)",
+      title: "自动脱敏敏感信息",
       description: "在存储与展示前递归脱敏 Bearer Token、密钥、Cookie、UIN/UID 与账号字段（诊断导出始终强制脱敏）",
       default: DEFAULT_DEVTOOLS_CONFIG.redactSecrets,
     },
     {
       key: "defaultChannelFilter",
       type: "string",
-      title: "默认通道过滤词 (Default Channel Filter)",
+      title: "默认通道过滤词",
       description: "面板打开时预填的默认 IPC 通道前缀或命令名",
       default: DEFAULT_DEVTOOLS_CONFIG.defaultChannelFilter,
       maxLength: 256,
@@ -317,13 +313,13 @@ export class DevtoolsController {
 
     const unbindSettings = this.ctx.electron.registerSettingsPage({
       id: SETTINGS_PAGE_ID,
-      title: "DevTools 调试与性能面板",
+      title: "调试与性能面板",
       order: 60,
       fields: buildSettingsFields(),
     });
     this.disposers.push(unbindSettings);
 
-    const ipcMain = ipcMainOverride ?? (await resolveHostIpcMain());
+    const ipcMain = ipcMainOverride ?? resolveHostIpcMain();
     if (ipcMain) {
       this.registerIpcHandlers(ipcMain);
     }

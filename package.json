@@ -1,8 +1,8 @@
 {
   "name": "y7nt-plugins",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Official Manifest vNext plugins for Y7NT",
+  "description": "官方插件仓库（Manifest vNext，零外部运行时依赖）",
   "type": "module",
   "license": "MIT",
   "engines": {

@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "y7nt-bot-onebot11",
   "name": "OneBot v11",
-  "version": "0.1.0",
-  "description": "Y7NT 首选官方 OneBot v11 协议插件，内置 HTTP API、正向 WebSocket、反向 WebSocket 与 HMAC-SHA1 Webhook（MIT 洁净室实现）。Primary official OneBot v11 Bot protocol plugin for Y7NT with HTTP, Forward WS, Reverse WS, and HMAC Webhook transports.",
+  "version": "0.2.0",
+  "description": "官方仓库首选 OneBot v11 协议插件，内置 HTTP API、正向 WebSocket、反向 WebSocket 与 HMAC-SHA1 Webhook（MIT 洁净室实现）。",
   "author": "Y7NT Contributors",
   "license": "MIT",
   "homepage": "https://github.com/psenY/Y7NT-Plugins",
@@ -31,19 +31,19 @@
   "configSchema": {
     "enableHttp": {
       "type": "boolean",
-      "title": "Enable HTTP API",
+      "title": "启用 HTTP API",
       "description": "启用 OneBot v11 HTTP API (/onebot/v11 与 /onebot/v11/:action)。",
       "default": true
     },
     "enableWs": {
       "type": "boolean",
-      "title": "Enable Forward WebSocket",
+      "title": "启用正向 WebSocket",
       "description": "启用正向 WebSocket 服务 (/ws)。",
       "default": true
     },
     "reverseWsUrls": {
       "type": "array",
-      "title": "Reverse WebSocket URLs",
+      "title": "反向 WebSocket 地址列表",
       "description": "反向 WebSocket 上报地址列表（例如 ws://127.0.0.1:8080/onebot/v11/ws）。",
       "default": [],
       "items": {
@@ -52,14 +52,14 @@
     },
     "accessToken": {
       "type": "string",
-      "title": "Access Token",
+      "title": "访问令牌",
       "description": "用于 HTTP / 正向 WS / 反向 WS 鉴权的访问令牌（使用 SHA-256 + timingSafeEqual 校验）。",
       "default": "",
       "secret": true
     },
     "heartbeatIntervalMs": {
       "type": "integer",
-      "title": "Heartbeat Interval (ms)",
+      "title": "心跳间隔（毫秒）",
       "description": "meta_event heartbeat 发送间隔（毫秒），0 表示关闭心跳。",
       "default": 30000,
       "minimum": 0,
@@ -67,14 +67,14 @@
     },
     "messageFormat": {
       "type": "enum",
-      "title": "Message Format",
+      "title": "消息格式",
       "description": "事件上报中的 message 字段格式：array（消息段数组）或 string（CQ 码字符串）。",
       "default": "array",
       "enum": ["array", "string"]
     },
     "webhookUrls": {
       "type": "array",
-      "title": "Webhook URLs",
+      "title": "Webhook 上报地址列表",
       "description": "HTTP POST 事件上报地址列表。",
       "default": [],
       "items": {
@@ -83,7 +83,7 @@
     },
     "webhookSecret": {
       "type": "string",
-      "title": "Webhook Secret",
+      "title": "Webhook 签名密钥",
       "description": "HTTP Webhook HMAC-SHA1 签名密钥（生成 X-Signature: sha1=<hex>）。",
       "default": "",
       "secret": true

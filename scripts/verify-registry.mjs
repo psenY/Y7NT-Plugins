@@ -51,6 +51,11 @@ if (Array.isArray(registry.plugins)) {
     if (typeof entry?.description !== "string") {
       errors.push(`${label} missing string field "description"`);
     }
+    for (const optField of ["author", "license", "homepage"]) {
+      if (entry?.[optField] !== undefined && (typeof entry[optField] !== "string" || entry[optField].length === 0)) {
+        errors.push(`${label} optional field "${optField}" must be a non-empty string`);
+      }
+    }
     if (!VALID_TIERS.has(entry?.tier)) {
       errors.push(`${label} has invalid tier "${String(entry?.tier)}"`);
     }

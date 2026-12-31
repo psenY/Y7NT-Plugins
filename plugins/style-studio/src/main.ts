@@ -61,13 +61,9 @@ function extractIpcMain(mod: unknown): IpcMainLike | undefined {
   return candidate as unknown as IpcMainLike;
 }
 
-async function resolveHostIpcMain(): Promise<IpcMainLike | undefined> {
-  if (typeof process.versions.electron !== "string") {
-    return undefined;
-  }
+function resolveHostIpcMain(): IpcMainLike | undefined {
   try {
-    const moduleName = "electron";
-    const mod: unknown = await import(moduleName);
+    const mod = require("electron") as unknown;
     return extractIpcMain(mod);
   } catch {
     return undefined;
@@ -79,7 +75,7 @@ function buildSettingsFields(): SettingsSchemaField[] {
     {
       key: "fontFamily",
       type: "string",
-      title: "字体家族 (Font Family)",
+      title: "字体家族",
       description: "全局界面字体回退链（留空保持 QQNT 默认）",
       default: DEFAULT_STYLE_CONFIG.fontFamily,
       maxLength: 256,
@@ -87,7 +83,7 @@ function buildSettingsFields(): SettingsSchemaField[] {
     {
       key: "fontSizePx",
       type: "integer",
-      title: "基准字号 (Font Size)",
+      title: "基准字号",
       description: "消息与界面基准字号（px），范围 10-28",
       default: DEFAULT_STYLE_CONFIG.fontSizePx,
       minimum: 10,
@@ -96,7 +92,7 @@ function buildSettingsFields(): SettingsSchemaField[] {
     {
       key: "bubbleRadiusPx",
       type: "integer",
-      title: "气泡圆角 (Bubble Radius)",
+      title: "气泡圆角",
       description: "聊天气泡圆角半径（px），范围 0-28",
       default: DEFAULT_STYLE_CONFIG.bubbleRadiusPx,
       minimum: 0,
@@ -105,7 +101,7 @@ function buildSettingsFields(): SettingsSchemaField[] {
     {
       key: "accentColor",
       type: "string",
-      title: "强调色 (Accent Color)",
+      title: "强调色",
       description: "自定义主题强调色（hex / rgb / hsl / oklch / 标准色名）",
       default: DEFAULT_STYLE_CONFIG.accentColor,
       maxLength: 64,
@@ -113,7 +109,7 @@ function buildSettingsFields(): SettingsSchemaField[] {
     {
       key: "wallpaperPath",
       type: "string",
-      title: "本地壁纸路径 (Wallpaper Path)",
+      title: "本地壁纸路径",
       description: "仅支持本地图片路径或 local:// URL",
       default: DEFAULT_STYLE_CONFIG.wallpaperPath,
       maxLength: 512,
@@ -121,7 +117,7 @@ function buildSettingsFields(): SettingsSchemaField[] {
     {
       key: "wallpaperOpacity",
       type: "number",
-      title: "壁纸不透明度 (Wallpaper Opacity)",
+      title: "壁纸不透明度",
       description: "背景壁纸层不透明度，范围 0-1",
       default: DEFAULT_STYLE_CONFIG.wallpaperOpacity,
       minimum: 0,
@@ -130,7 +126,7 @@ function buildSettingsFields(): SettingsSchemaField[] {
     {
       key: "enabledSnippets",
       type: "string",
-      title: "已启用代码片段 (Enabled Snippets)",
+      title: "已启用代码片段",
       description: "按加载顺序排列的逗号分隔 .css 片段文件名列表",
       default: DEFAULT_STYLE_CONFIG.enabledSnippets,
       maxLength: 4096,
@@ -422,13 +418,13 @@ export class StyleStudioController {
 
     const unbindSettings = this.ctx.electron.registerSettingsPage({
       id: SETTINGS_PAGE_ID,
-      title: "Style Studio 样式工坊",
+      title: "样式工坊",
       order: 40,
       fields: buildSettingsFields(),
     });
     this.disposers.push(unbindSettings);
 
-    const ipcMain = ipcMainOverride ?? (await resolveHostIpcMain());
+    const ipcMain = ipcMainOverride ?? resolveHostIpcMain();
     if (ipcMain) {
       this.registerIpcHandlers(ipcMain);
     }

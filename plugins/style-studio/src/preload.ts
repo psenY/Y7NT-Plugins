@@ -80,15 +80,8 @@ export function attachPreloadBridge(
 }
 
 function tryBootstrapElectronPreload(): void {
-  if (typeof process === "undefined" || typeof process.versions?.electron !== "string") {
-    return;
-  }
-  if (typeof require !== "function") {
-    return;
-  }
   try {
-    const moduleName = "electron";
-    const loaded: unknown = require(moduleName);
+    const loaded = require("electron") as unknown;
     if (!isRecord(loaded)) return;
 
     const ipcCandidate = loaded["ipcRenderer"];

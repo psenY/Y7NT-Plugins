@@ -278,7 +278,8 @@ export class EventEngine {
       pluginId: this.deps.ctx.manifest.id,
     };
 
-    for (const serviceName of ["msg", "NodeIKernelMsgService", "msgService"]) {
+    // Subscribe only to canonical kernel service names to avoid duplicate triggers across aliases
+    for (const serviceName of ["NodeIKernelMsgService"]) {
       this.subscriptions.push(
         hub.subscribe(
           serviceName,
@@ -330,7 +331,7 @@ export class EventEngine {
       );
     }
 
-    for (const serviceName of ["group", "NodeIKernelGroupService", "groupService"]) {
+    for (const serviceName of ["NodeIKernelGroupService"]) {
       this.subscriptions.push(
         hub.subscribe(
           serviceName,
@@ -360,7 +361,7 @@ export class EventEngine {
       );
     }
 
-    for (const serviceName of ["buddy", "NodeIKernelBuddyService", "buddyService"]) {
+    for (const serviceName of ["NodeIKernelBuddyService"]) {
       this.subscriptions.push(
         hub.subscribe(
           serviceName,

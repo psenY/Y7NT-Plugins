@@ -1,0 +1,11 @@
+{
+  "name": "y7nt-utilities",
+  "version": "0.2.0",
+  "private": true,
+  "description": "官方仓库按需效率工具箱插件（本地二维码识别、按需翻译、安全快捷保存）",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

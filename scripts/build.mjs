@@ -24,7 +24,7 @@ const PLUGINS_DIR = join(ROOT, "plugins");
 const RELEASE_ASSETS_DIR = join(ROOT, "release-assets");
 const REGISTRY_PATH = join(ROOT, "registry.json");
 
-const DEFAULT_RELEASE_TAG = "v0.1.0";
+const DEFAULT_RELEASE_TAG = "v0.2.0";
 const REPO_RELEASE_BASE = "https://github.com/psenY/Y7NT-Plugins/releases/download";
 
 const ID_RE = /^[a-z0-9][a-z0-9._-]{0,127}$/;
@@ -236,6 +236,15 @@ async function buildPlugin(dirName, releaseBaseUrl) {
       name: manifest.name,
       version: manifest.version,
       description: typeof manifest.description === "string" ? manifest.description : "",
+      ...(typeof manifest.author === "string" && manifest.author.trim().length > 0
+        ? { author: manifest.author.trim() }
+        : {}),
+      ...(typeof manifest.license === "string" && manifest.license.trim().length > 0
+        ? { license: manifest.license.trim() }
+        : {}),
+      ...(typeof manifest.homepage === "string" && manifest.homepage.trim().length > 0
+        ? { homepage: manifest.homepage.trim() }
+        : {}),
       category,
       securityProfile,
       tier,

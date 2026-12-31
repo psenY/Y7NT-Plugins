@@ -1,38 +1,54 @@
-# Y7NT DevTools 调试与性能面板 (`y7nt-devtools`)
+# 调试与性能面板 (`y7nt-devtools`)
 
-Official **Tier 0 SAFE** developer & performance studio plugin for [Y7NT](https://github.com/psenY/Y7NT).
+官方仓库 **Tier 0 标准权限** 调试与性能分析插件，适用于 [Y7NT](https://github.com/psenY/Y7NT)（`manifestVersion: 2`、`MIT`、零外部运行时依赖）。
 
-- **Security Tier**: `safe` (Tier 0 — auto-approved, zero permission prompt on install)
-- **Permissions**: `["ipc:observe", "window:observe", "fs:plugin-data"]`
-- **Replaces (legacy v4)**: `chii_devtools`, `ll-perf-probe`
-- **License**: MIT · Zero external runtime dependencies
+## 安装方式
 
-## Features
+```bash
+# 直连 GitHub
+y7nt plugin install official/y7nt-devtools --mirror direct
 
-- **Zero Listeners When Closed**: Starts with **0** `ipc.observe` listeners on activation and keeps **0** listeners while the panel is closed. Opening the panel does not auto-attach listeners; closing or deactivating detaches every listener immediately.
-- **On-Demand Scoped IPC Sniffer**: Requires an explicit exact channel, channel prefix, or `cmdName` filter (rejects empty and wildcard `*` capture by default unless `allowAll: true` is explicitly passed). Uses an O(1) bounded circular `RingBuffer` capped by `maxEntries` (`50–5000`).
-- **Deep Secret / Token / UIN Redaction**: Recursively sanitizes `Bearer` tokens, `Basic` auth, JWTs, `Authorization` / `Cookie` / `Set-Cookie` headers, URL query tokens, and `token` / `secret` / `password` / `authorization` / `cookie` / `uin` / `uid` / `account` fields before buffering or exporting. Handles circular references, `Map`, `Set`, `Error`, `BigInt`, and binary views safely.
-- **On-Demand Performance Waterfall**: Reads host Event-Loop delay percentiles (`p50 / p95 / max`) and per-plugin watchdog metrics (`avgMs`, `slowCalls`, `throttled`) on manual refresh — zero background polling or persistent timers. Also provides a bounded single-shot `monitorEventLoopDelay` probe that immediately disables itself in `finally`.
-- **Strictly Redacted Diagnostic JSON Export**: Exports redacted reports atomically under `<pluginData>/exports/y7nt-devtools-diag-<timestamp>.json`. Redaction is always enforced on export even if `redactSecrets` is toggled off for live inspection; window URLs are omitted.
-- **XSS-Safe Dark/Light UI**: Rendered exclusively via `createElement` and `textContent` (zero `innerHTML`). Supports QQNT CSS variables with light/dark fallbacks, manual refresh buttons, and `Esc` to clear the filter input.
+# 使用 gh-proxy 加速
+y7nt plugin install official/y7nt-devtools --mirror gh-proxy
 
-## Configuration (`configSchema`)
+# 其他备选加速镜像
+y7nt plugin install official/y7nt-devtools --mirror ghfast
+y7nt plugin install official/y7nt-devtools --mirror ghproxy-net
+```
 
-| Key | Type | Default | Constraints |
+> 镜像仅用于传输加速，安装器会在解包前强制校验 `registry.json` 中的 SHA-256 摘要，校验失败立即中止。
+
+## 权限声明
+
+- `securityProfile`: `"safe"`
+- 推导权限等级 (`tier`): **`safe`**（Tier 0 标准权限，无需额外提权审批）
+- 声明权限：`["ipc:observe", "window:observe", "fs:plugin-data"]`
+- 替代旧版插件：`chii_devtools`、`ll-perf-probe`
+
+## 核心特性
+
+- **未打开面板 = 零监听器**：启动时挂载 **0** 个 `ipc.observe` 监听器，面板关闭期间始终保持 0 监听；关闭或停用时立即解除全部监听。
+- **按需定向 IPC 抓包**：要求填写明确的通道名、通道前缀或 `cmdName` 过滤条件（默认拒绝空条件与通配符 `*`）；使用 O(1) 有界环形缓冲区 `RingBuffer`，上限由 `maxEntries`（`50`–`5000`）控制。
+- **深度敏感信息脱敏**：入库与导出前递归脱敏 `Bearer` Token、`Basic` 鉴权、JWT、`Authorization` / `Cookie` / `Set-Cookie` 请求头、URL 查询参数以及 `token` / `secret` / `password` / `uin` / `uid` / `account` 字段；安全处理循环引用、`Map`、`Set`、`Error`、`BigInt` 与二进制视图。
+- **按需性能瀑布流**：手动刷新时读取宿主事件循环延迟分位数（`p50 / p95 / max`）与插件耗时统计，零后台轮询；提供单次有界 `monitorEventLoopDelay` 采样，结束后在 `finally` 中立即禁用。
+- **强制脱敏诊断导出**：导出原子 JSON 文件至 `<pluginData>/exports/y7nt-devtools-diag-<timestamp>.json`。即使实时视图关闭了 `redactSecrets`，导出文件仍**强制执行脱敏**且忽略窗口 URL。
+- **防 XSS 自适应界面**：完全使用 `createElement` + `textContent` 构建（零 `innerHTML`），兼容 QQNT 深浅主题变量，支持 `Esc` 清空过滤词。
+
+## 配置项 (`configSchema`)
+
+| 配置项 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `maxEntries` | `integer` | `500` | `50` – `5000` |
-| `redactSecrets` | `boolean` | `true` | Diagnostic export always redacts |
-| `defaultChannelFilter` | `string` | `""` | max 256 chars |
+| `maxEntries` | `integer` | `500` | 环形缓冲区上限（`50` – `5000`） |
+| `redactSecrets` | `boolean` | `true` | 实时查看时是否脱敏（诊断导出始终强制脱敏） |
+| `defaultChannelFilter` | `string` | `""` | 默认通道过滤词（最长 `256` 字符） |
 
-## Local Development & Verification
-
-From the `Y7NT-Plugins` repository root:
+## 本地测试
 
 ```bash
 npm run typecheck
 node --test plugins/devtools/test/devtools.test.mjs
 ```
 
-## License
+## 许可证
 
 [MIT](../../LICENSE)

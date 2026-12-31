@@ -8,8 +8,6 @@
  * - Clean LIFO teardown via `ctx.effect` and synchronous persistence flush on deactivate.
  */
 
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import type {
   EffectDisposer,
   PluginContext,
@@ -37,10 +35,12 @@ interface ElectronIpcMainLike {
 
 function getOptionalIpcMain(): ElectronIpcMainLike | undefined {
   try {
-    // Only present inside Electron main runtime; cleanly absent in standalone Node tests.
-    const electronMod = (globalThis as { __electron?: { ipcMain?: ElectronIpcMainLike } }).__electron;
-    if (electronMod?.ipcMain) {
-      return electronMod.ipcMain;
+    const mod = require("electron") as unknown;
+    if (mod && typeof mod === "object" && "ipcMain" in mod) {
+      const ipcMain = (mod as { ipcMain?: unknown }).ipcMain;
+      if (ipcMain && typeof ipcMain === "object") {
+        return ipcMain as ElectronIpcMainLike;
+      }
     }
     return undefined;
   } catch {
@@ -148,18 +148,6 @@ export function activate(ctx: PluginContext<AntiRecallConfig>): void {
     broadcast(IPC_UI_CHANNELS.stateEvent, buildState());
   });
   ctx.effect(offConfig);
-
-  // Register preload bridge if bundle exists
-  const preloadPath = join(ctx.paths.pluginDir, "dist", "preload.cjs");
-  if (existsSync(preloadPath)) {
-    const offPreload = ctx.electron.preloads.register({
-      id: "__y7nt_anti_recall_preload__",
-      type: "frame",
-      filePath: preloadPath,
-      ownerId: PLUGIN_ID,
-    });
-    ctx.effect(offPreload);
-  }
 
   // Service API for host/tests/renderer bridge
   const serviceApi: AntiRecallServiceApi = {
