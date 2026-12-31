@@ -79,7 +79,7 @@ export function activate(ctx: PluginContext<OneBotConfig>): void {
   ctx.effect(() => {
     unsubConfig();
     unsubEvents();
-    transports.dispose();
+    transports.dispose(ctx.lifecycleReason ? { reason: ctx.lifecycleReason } : undefined);
     events.dispose();
     cache.clear();
     if (activeRuntime?.dispatcher === dispatcher) {
@@ -96,11 +96,11 @@ export function activate(ctx: PluginContext<OneBotConfig>): void {
   });
 }
 
-export function deactivate(): void {
+export function deactivate(ctx?: PluginContext<OneBotConfig>): void {
   if (!activeRuntime) return;
   const rt = activeRuntime;
   activeRuntime = undefined;
-  rt.transports.dispose();
+  rt.transports.dispose(ctx?.lifecycleReason ? { reason: ctx.lifecycleReason } : undefined);
   rt.events.dispose();
   rt.cache.clear();
 }

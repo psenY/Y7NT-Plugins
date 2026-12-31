@@ -20,7 +20,6 @@ let tempBuildDir;
 let cacheMod;
 let interceptorMod;
 let mainMod;
-let preloadMod;
 let rendererMod;
 
 async function compileModule(srcName, outName, platform, format) {
@@ -40,11 +39,10 @@ async function compileModule(srcName, outName, platform, format) {
 
 before(async () => {
   tempBuildDir = mkdtempSync(join(tmpdir(), "y7nt-anti-recall-test-"));
-  [cacheMod, interceptorMod, mainMod, preloadMod, rendererMod] = await Promise.all([
+  [cacheMod, interceptorMod, mainMod, rendererMod] = await Promise.all([
     compileModule("cache.ts", "cache.mjs", "node", "esm"),
     compileModule("interceptor.ts", "interceptor.mjs", "node", "esm"),
     compileModule("main.ts", "main.mjs", "node", "esm"),
-    compileModule("preload.ts", "preload.mjs", "node", "esm"),
     compileModule("renderer.ts", "renderer.mjs", "browser", "esm"),
   ]);
 });
@@ -384,7 +382,7 @@ describe("y7nt-anti-recall manifest & static guardrails", () => {
     assert.equal(manifest.manifestVersion, 2);
     assert.equal(manifest.id, "y7nt-anti-recall");
     assert.equal(manifest.name, "防撤回");
-    assert.equal(manifest.version, "1.0.0");
+    assert.equal(manifest.version, "1.1.0");
     assert.equal(manifest.license, "MIT");
     assert.equal(manifest.securityProfile, "safe");
     assert.equal(manifest.category, "privacy");
@@ -393,8 +391,19 @@ describe("y7nt-anti-recall manifest & static guardrails", () => {
     assert.deepEqual(manifest.platforms, ["win32", "linux", "darwin"]);
     assert.deepEqual(manifest.entry, {
       main: "./dist/main.cjs",
-      preload: "./dist/preload.cjs",
       renderer: "./dist/renderer.mjs",
+    });
+    assert.equal(existsSync(join(SRC_DIR, "preload.ts")), false);
+    assert.deepEqual(manifest.ipcChannels, {
+      invoke: [
+        "y7nt:anti-recall:get-state",
+        "y7nt:anti-recall:get-history",
+        "y7nt:anti-recall:clear-history",
+      ],
+      events: [
+        "y7nt:anti-recall:recalled",
+        "y7nt:anti-recall:state",
+      ],
     });
     assert.deepEqual(manifest.permissions, [
       "ipc:observe",
@@ -1034,9 +1043,9 @@ describe("main activate/deactivate lifecycle and preload bridge", () => {
     }
   });
 
-  it("creates async-only preload bridge with proper listener cleanup", async () => {
+  it("creates async-only toolkit bridge and cleans up style/globals/listeners on deactivate", async () => {
     const handlers = new Map();
-    const bridge = preloadMod.createRendererBridge({
+    const toolkit = {
       invoke: async (channel) => {
         if (channel === "y7nt:anti-recall:get-state") return { enabled: true, recallCount: 2 };
         if (channel === "y7nt:anti-recall:get-history") return [];
@@ -1045,11 +1054,12 @@ describe("main activate/deactivate lifecycle and preload bridge", () => {
       },
       on: (channel, fn) => {
         handlers.set(channel, fn);
+        return () => {
+          if (handlers.get(channel) === fn) handlers.delete(channel);
+        };
       },
-      removeListener: (channel, fn) => {
-        if (handlers.get(channel) === fn) handlers.delete(channel);
-      },
-    });
+    };
+    const bridge = rendererMod.createBridgeFromToolkit(toolkit);
 
     assert.deepEqual(await bridge.getState(), { enabled: true, recallCount: 2 });
     assert.deepEqual(await bridge.getHistory(), []);
@@ -1057,10 +1067,37 @@ describe("main activate/deactivate lifecycle and preload bridge", () => {
 
     const received = [];
     const off = bridge.onRecalled((r) => received.push(r));
-    handlers.get("y7nt:anti-recall:recalled")?.({}, { msgId: "1" });
+    handlers.get("y7nt:anti-recall:recalled")?.({ msgId: "1" });
     assert.deepEqual(received, [{ msgId: "1" }]);
     off();
     assert.equal(handlers.has("y7nt:anti-recall:recalled"), false);
+
+    // Verify named activate(toolkit, { signal }) / deactivate() HMR hygiene
+    const doc = createMockDocument();
+    const fakeWin = {};
+    const prevDoc = globalThis.document;
+    const prevWin = globalThis.window;
+    globalThis.document = doc;
+    globalThis.window = fakeWin;
+    try {
+      const ac = new AbortController();
+      rendererMod.activate(toolkit, { signal: ac.signal });
+      const styleEl = doc.getElementById("y7nt-anti-recall-style");
+      assert.ok(styleEl);
+      assert.equal(styleEl.getAttribute("data-y7nt-plugin"), "y7nt-anti-recall");
+      assert.equal(typeof fakeWin.__y7ntAntiRecallOpenHistory, "function");
+      assert.equal(typeof fakeWin.__y7ntAntiRecallCreateBadge, "function");
+      assert.equal(handlers.has("y7nt:anti-recall:recalled"), true);
+
+      rendererMod.deactivate();
+      assert.equal(doc.getElementById("y7nt-anti-recall-style"), null);
+      assert.equal(fakeWin.__y7ntAntiRecallOpenHistory, undefined);
+      assert.equal(fakeWin.__y7ntAntiRecallCreateBadge, undefined);
+      assert.equal(handlers.has("y7nt:anti-recall:recalled"), false);
+    } finally {
+      globalThis.document = prevDoc;
+      globalThis.window = prevWin;
+    }
   });
 
   it("falls back to origMsgSeq and preserves wording on msgType 5 subMsgType 12 gray-tip recalls", () => {

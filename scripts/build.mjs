@@ -174,7 +174,6 @@ async function buildPlugin(dirName, releaseBaseUrl) {
   const entrySpec = manifest.entry && typeof manifest.entry === "object" ? manifest.entry : {};
   const candidates = [
     { key: "main", src: "main.ts", platform: "node", target: "node22" },
-    { key: "preload", src: "preload.ts", platform: "node", target: "node22" },
     { key: "renderer", src: "renderer.ts", platform: "browser", target: "es2023" },
     { key: "index", src: "index.ts", platform: "node", target: "node22" },
   ];

@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "y7nt-anti-recall",
   "name": "防撤回",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "官方仓库仅本地防撤回插件：内置有界 O(1) LRU 缓存、惰性 TTL 清理、会话排除列表、可选原子 JSON 持久化与可搜索撤回记录面板。",
   "author": "psenY",
   "license": "MIT",
@@ -18,8 +18,18 @@
   "platforms": ["win32", "linux", "darwin"],
   "entry": {
     "main": "./dist/main.cjs",
-    "preload": "./dist/preload.cjs",
     "renderer": "./dist/renderer.mjs"
+  },
+  "ipcChannels": {
+    "invoke": [
+      "y7nt:anti-recall:get-state",
+      "y7nt:anti-recall:get-history",
+      "y7nt:anti-recall:clear-history"
+    ],
+    "events": [
+      "y7nt:anti-recall:recalled",
+      "y7nt:anti-recall:state"
+    ]
   },
   "permissions": [
     "ipc:observe",

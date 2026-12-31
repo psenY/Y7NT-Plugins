@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -16,7 +16,7 @@ let qrMod;
 let translateMod;
 let quickSaveMod;
 let mainMod;
-let preloadMod;
+let rendererMod;
 let configMod;
 
 async function bundleAndImport(entryFile, outName, format = "esm") {
@@ -41,17 +41,18 @@ before(async () => {
   translateMod = await bundleAndImport("translate.ts", "translate.mjs");
   quickSaveMod = await bundleAndImport("quick-save.ts", "quick-save.mjs");
   mainMod = await bundleAndImport("main.ts", "main.mjs");
-  preloadMod = await bundleAndImport("preload.ts", "preload.mjs");
   // Ensure renderer.ts bundles cleanly for browser target
+  const rendererOut = join(tempDir, "renderer.mjs");
   await esbuild({
     entryPoints: [join(SRC_DIR, "renderer.ts")],
-    outfile: join(tempDir, "renderer.mjs"),
+    outfile: rendererOut,
     bundle: true,
     platform: "browser",
     target: "es2023",
     format: "esm",
     logLevel: "silent",
   });
+  rendererMod = await import(pathToFileURL(rendererOut).href);
 });
 
 after(() => {
@@ -262,7 +263,7 @@ describe("manifest & source compliance", () => {
     const manifest = JSON.parse(readFileSync(MANIFEST_PATH, "utf8"));
     assert.equal(manifest.manifestVersion, 2);
     assert.equal(manifest.id, "y7nt-utilities");
-    assert.equal(manifest.version, "1.0.0");
+    assert.equal(manifest.version, "1.1.0");
     assert.equal(manifest.license, "MIT");
     assert.equal(manifest.securityProfile, "safe");
     assert.equal(manifest.category, "utility");
@@ -271,8 +272,17 @@ describe("manifest & source compliance", () => {
     assert.deepEqual(manifest.platforms, ["win32", "linux", "darwin"]);
     assert.deepEqual(manifest.entry, {
       main: "./dist/main.cjs",
-      preload: "./dist/preload.cjs",
       renderer: "./dist/renderer.mjs",
+    });
+    assert.equal(existsSync(join(SRC_DIR, "preload.ts")), false);
+    assert.deepEqual(manifest.ipcChannels, {
+      invoke: [
+        "y7nt-utilities:get-config",
+        "y7nt-utilities:translate",
+        "y7nt-utilities:open-qr-url",
+        "y7nt-utilities:quick-save",
+      ],
+      events: ["y7nt-utilities:config-updated"],
     });
     assert.deepEqual(manifest.permissions, [
       "window:observe",
@@ -890,9 +900,10 @@ describe("main/preload lifecycle", () => {
     }
   });
 
-  it("exposes frozen async-only preload bridge that blocks unsafe QR URLs before IPC", async () => {
+  it("exposes frozen async-only toolkit bridge that blocks unsafe QR URLs before IPC and cleans up on abort", async () => {
     const calls = [];
-    const mockIpcRenderer = {
+    const listeners = new Map();
+    const toolkit = {
       invoke: async (channel, ...args) => {
         calls.push({ channel, args });
         if (channel === "y7nt-utilities:get-config") {
@@ -910,11 +921,13 @@ describe("main/preload lifecycle", () => {
         }
         return { ok: true, url: args[0] };
       },
-      on: () => undefined,
-      removeListener: () => undefined,
+      on: (channel, fn) => {
+        listeners.set(channel, fn);
+        return () => listeners.delete(channel);
+      },
     };
 
-    const bridge = preloadMod.createPreloadBridge(mockIpcRenderer);
+    const bridge = rendererMod.createBridgeFromToolkit(toolkit);
     assert.equal(Object.isFrozen(bridge), true);
 
     const cfg = await bridge.getConfig();
@@ -928,5 +941,30 @@ describe("main/preload lifecycle", () => {
     const allowed = await bridge.openQrUrl("https://example.com");
     assert.equal(allowed.ok, true);
     assert.equal(calls.filter((c) => c.channel === "y7nt-utilities:open-qr-url").length, 1);
+
+    // AbortSignal clean teardown check on mountUtilitiesRenderer
+    const docListeners = new Map();
+    const winListeners = new Map();
+    const fakeDoc = {
+      addEventListener: (t, fn) => docListeners.set(t, fn),
+      removeEventListener: (t, fn) => { if (docListeners.get(t) === fn) docListeners.delete(t); },
+      body: { appendChild: () => {} },
+    };
+    const fakeWin = {
+      innerWidth: 1024,
+      innerHeight: 768,
+      addEventListener: (t, fn) => winListeners.set(t, fn),
+      removeEventListener: (t, fn) => { if (winListeners.get(t) === fn) winListeners.delete(t); },
+    };
+    const ac = new AbortController();
+    rendererMod.mountUtilitiesRenderer({ bridge, doc: fakeDoc, win: fakeWin, signal: ac.signal });
+    assert.equal(docListeners.size, 5);
+    assert.equal(winListeners.size, 1);
+    assert.equal(listeners.size, 1);
+
+    ac.abort();
+    assert.equal(docListeners.size, 0);
+    assert.equal(winListeners.size, 0);
+    assert.equal(listeners.size, 0);
   });
 });

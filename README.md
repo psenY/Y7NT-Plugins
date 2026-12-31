@@ -1,8 +1,16 @@
 # Y7NT-Plugins（官方插件仓库）
 
-面向 [Y7NT](https://github.com/psenY/Y7NT)（`v1.0.0`）的**官方插件仓库**（Manifest vNext，`manifestVersion: 2`，当前目标发布版本 **`v1.0.0`**，详见 [CHANGELOG.md](./CHANGELOG.md)）。
+面向 [Y7NT](https://github.com/psenY/Y7NT)（`v1.1.0` 插件热重载正式版）的**官方插件仓库**（Manifest vNext，`manifestVersion: 2`，当前目标发布版本 **`v1.1.0`**，详见 [CHANGELOG.md](./CHANGELOG.md)）。
 
 本仓库内全部插件均采用 MIT 许可证、**零外部运行时依赖**，严禁使用 `sendSync`、`setInterval(`、`XMLHttpRequest`、`innerHTML`、`outerHTML`、`insertAdjacentHTML`、`eval(` 等高风险 API（由 `scripts/test.mjs` 自动拦截），并通过纯 Node 确定性打包为 ZIP 归档，附带写入 [`registry.json`](./registry.json) 的 SHA-256 摘要校验。
+
+## `v1.1.0` 零预加载热重载架构
+
+- **全面移除官方 `preload.cjs`：** 5 款 GUI 插件（`anti-recall`、`devtools`、`essentials`、`style-studio`、`utilities`）已删除 `src/preload.ts` 与 `entry.preload`，合计精简 **`26,857 B`（`26.23 KiB`）** 发布产物（源码 `-19,511 B` / `-564` 行）。
+- **声明式 `ipcChannels` 白名单：** 各 GUI 插件在 `manifest.json` 中显式声明 `ipcChannels: { invoke, events }`（`y7nt-anti-recall`: 3/2、`y7nt-devtools`: 10/0、`y7nt-essentials`: 4/1、`y7nt-style-studio`: 7/1、`y7nt-utilities`: 4/1），零宿主管控前缀；由宿主通过隔离世界注入最小作用域 `{ invoke, on, ipc }`，不暴露无作用域 `window.y7nt.invoke` 或原始 `ipcRenderer`。
+- **渲染端 HMR 生命周期：** 统一导出具名 `activate(toolkit, { signal })` 与 `deactivate()`，样式标签统一附加 `data-y7nt-plugin="<id>"`，配合宿主 `2,000 ms` 生命周期超时与异常自动清扫。
+- **`y7nt-bot-onebot11` 优雅重载：** 检测 `ctx.lifecycleReason === "reload"` 时，正向与反向 WebSocket 统一以 RFC 6455 **`1012 Service Restart`** 关闭（禁用/关机保持 **`1001` / `1000`**）。
+- **验证指标：** 本仓库 **91/91** 测试通过，`verify:registry` 全部 6 个归档校验通过；在 Y7NT 宿主中完成 **301/301** 测试、**9/9** 50 周期浸泡泄漏门禁及 **`39.1 ms`** 6 插件批量热重载实测。
 
 ## 插件清单
 
@@ -78,12 +86,16 @@ npm test
 npm run verify:registry
 ```
 
-`scripts/build.mjs` 会自动发现 `plugins/*/manifest.json`，使用 `esbuild` 打包 `src/{main,preload,renderer,index}.ts`，通过纯 Node [`scripts/zip.mjs`](./scripts/zip.mjs) 生成确定性 STORE 模式 ZIP 至 `release-assets/<id>-<version>.zip`，输出 `release-assets/checksums.txt`，并生成根 [`registry.json`](./registry.json)（`schemaVersion: 1`，默认发布标签动态读取根 `package.json` 的 `v${version}`）。
+`scripts/build.mjs` 会自动发现 `plugins/*/manifest.json`，使用 `esbuild` 打包 `src/{main,renderer,index}.ts`（零预加载架构已移除 `preload` 入口），通过纯 Node [`scripts/zip.mjs`](./scripts/zip.mjs) 生成确定性 STORE 模式 ZIP 至 `release-assets/<id>-<version>.zip`，输出 `release-assets/checksums.txt`，并生成根 [`registry.json`](./registry.json)（`schemaVersion: 1`，默认发布标签动态读取根 `package.json` 的 `v${version}`）。
 
-如需手动指定 `releaseBaseUrl` 标签：
+如需手动指定 `releaseBaseUrl` 标签或本地热重载调试：
 
 ```bash
-node scripts/build.mjs --release-tag v1.0.0
+node scripts/build.mjs --release-tag v1.1.0
+
+# 使用 Y7NT CLI 监听本地插件产物变更并防抖热重载
+y7nt dev --watch ./plugins/y7nt-essentials --profile <dir> --debounce-ms 250
+y7nt plugin reload y7nt-essentials --profile <dir> --json
 ```
 
 ## CI、发布与贡献

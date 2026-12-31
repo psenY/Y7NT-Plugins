@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "y7nt-devtools",
   "name": "调试与性能面板",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "官方仓库标准权限调试与性能面板：按需定向 IPC 抓包、性能瀑布流视图与强制脱敏诊断导出。",
   "author": "Y7NT Contributors",
   "license": "MIT",
@@ -27,8 +27,22 @@
   ],
   "entry": {
     "main": "./dist/main.cjs",
-    "preload": "./dist/preload.cjs",
     "renderer": "./dist/renderer.mjs"
+  },
+  "ipcChannels": {
+    "invoke": [
+      "y7nt-devtools:openPanel",
+      "y7nt-devtools:closePanel",
+      "y7nt-devtools:getState",
+      "y7nt-devtools:startCapture",
+      "y7nt-devtools:stopCapture",
+      "y7nt-devtools:clearEntries",
+      "y7nt-devtools:getEntries",
+      "y7nt-devtools:getPerfSnapshot",
+      "y7nt-devtools:exportDiagnostics",
+      "y7nt-devtools:updateConfig"
+    ],
+    "events": []
   },
   "permissions": [
     "ipc:observe",

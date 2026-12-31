@@ -18,7 +18,6 @@ const SRC_DIR = join(PLUGIN_DIR, "src");
 
 let workDir;
 let mainMod;
-let preloadMod;
 let rendererMod;
 
 async function bundleForTest(entryFile, outFile, platform, format = "esm") {
@@ -39,7 +38,6 @@ before(async () => {
   workDir = mkdtempSync(join(tmpdir(), "y7nt-devtools-test-"));
   const buildDir = join(workDir, "bundles");
   mainMod = await bundleForTest(join(SRC_DIR, "main.ts"), join(buildDir, "main.mjs"), "node", "esm");
-  preloadMod = await bundleForTest(join(SRC_DIR, "preload.ts"), join(buildDir, "preload.mjs"), "node", "esm");
   rendererMod = await bundleForTest(join(SRC_DIR, "renderer.ts"), join(buildDir, "renderer.mjs"), "browser", "esm");
 });
 
@@ -408,7 +406,7 @@ describe("manifest & Tier 0 SAFE compliance", () => {
     const manifest = JSON.parse(readFileSync(join(PLUGIN_DIR, "manifest.json"), "utf8"));
     assert.equal(manifest.manifestVersion, 2);
     assert.equal(manifest.id, "y7nt-devtools");
-    assert.equal(manifest.version, "1.0.0");
+    assert.equal(manifest.version, "1.1.0");
     assert.equal(manifest.license, "MIT");
     assert.equal(manifest.securityProfile, "safe");
     assert.equal(manifest.category, "devtools");
@@ -416,8 +414,23 @@ describe("manifest & Tier 0 SAFE compliance", () => {
     assert.deepEqual(manifest.permissions, ["ipc:observe", "window:observe", "fs:plugin-data"]);
     assert.deepEqual(manifest.entry, {
       main: "./dist/main.cjs",
-      preload: "./dist/preload.cjs",
       renderer: "./dist/renderer.mjs",
+    });
+    assert.equal(existsSync(join(SRC_DIR, "preload.ts")), false);
+    assert.deepEqual(manifest.ipcChannels, {
+      invoke: [
+        "y7nt-devtools:openPanel",
+        "y7nt-devtools:closePanel",
+        "y7nt-devtools:getState",
+        "y7nt-devtools:startCapture",
+        "y7nt-devtools:stopCapture",
+        "y7nt-devtools:clearEntries",
+        "y7nt-devtools:getEntries",
+        "y7nt-devtools:getPerfSnapshot",
+        "y7nt-devtools:exportDiagnostics",
+        "y7nt-devtools:updateConfig",
+      ],
+      events: [],
     });
     assert.equal(manifest.configSchema.maxEntries.default, 500);
     assert.equal(manifest.configSchema.maxEntries.minimum, 50);
@@ -786,27 +799,33 @@ describe("metrics snapshot & redacted diagnostic export", () => {
 });
 
 describe("preload & XSS-safe renderer", () => {
-  it("exposes a frozen async-only preload bridge", async () => {
+  it("exposes a frozen async-only toolkit bridge and cleans up style/globals/panel on deactivate", async () => {
     const calls = [];
-    const fakeIpc = {
+    const toolkit = {
       invoke: async (channel, ...args) => {
         calls.push({ channel, args });
         if (channel === mainMod.DEVTOOLS_IPC_CHANNELS.getEntries) return [];
+        if (channel === mainMod.DEVTOOLS_IPC_CHANNELS.getState) {
+          return {
+            panelOpen: true,
+            config: { ...mainMod.DEFAULT_DEVTOOLS_CONFIG },
+            sniffer: {
+              active: false,
+              listenerCount: 0,
+              filter: null,
+              entryCount: 0,
+              droppedCount: 0,
+              capacity: 500,
+            },
+            windows: [],
+          };
+        }
         return { ok: true };
       },
-    };
-    let exposedKey;
-    let exposedApi;
-    const fakeContextBridge = {
-      exposeInMainWorld(key, api) {
-        exposedKey = key;
-        exposedApi = api;
-      },
+      on: () => () => {},
     };
 
-    const bridge = preloadMod.attachPreloadBridge(fakeIpc, fakeContextBridge);
-    assert.equal(exposedKey, "y7ntDevtools");
-    assert.equal(exposedApi, bridge);
+    const bridge = rendererMod.createBridgeFromToolkit(toolkit);
     assert.equal(Object.isFrozen(bridge), true);
 
     await bridge.openPanel();
@@ -825,6 +844,48 @@ describe("preload & XSS-safe renderer", () => {
         mainMod.DEVTOOLS_IPC_CHANNELS.exportDiagnostics,
       ],
     );
+
+    const { doc } = createFakeDom();
+    const fakeWin = {};
+    const prevDoc = globalThis.document;
+    const prevWin = globalThis.window;
+    globalThis.document = doc;
+    globalThis.window = fakeWin;
+    try {
+      const ac = new AbortController();
+      doc.querySelectorAll = (selector) => {
+        const out = [];
+        const m = /^style\[([^=\]]+)="([^"]+)"\]$/.exec(selector);
+        if (!m) return out;
+        const [, attr, val] = m;
+        const visit = (node) => {
+          if (node.tagName === "STYLE" && node.getAttribute(attr) === val) out.push(node);
+          for (const child of node.children ?? []) visit(child);
+        };
+        visit(doc.documentElement);
+        return out;
+      };
+      calls.length = 0;
+      rendererMod.activate(toolkit, { signal: ac.signal });
+      assert.equal(typeof fakeWin.__y7ntDevtoolsMount, "function");
+
+      const container = doc.createElement("div");
+      doc.body.appendChild(container);
+      fakeWin.__y7ntDevtoolsMount(container);
+      const styleEl = doc.head.querySelector('style[data-y7nt-plugin="y7nt-devtools"]');
+      assert.ok(styleEl);
+
+      rendererMod.deactivate();
+      assert.equal(fakeWin.__y7ntDevtoolsMount, undefined);
+      assert.equal(doc.head.querySelector('style[data-y7nt-plugin="y7nt-devtools"]'), null);
+      assert.equal(
+        calls.some((c) => c.channel === mainMod.DEVTOOLS_IPC_CHANNELS.closePanel),
+        true,
+      );
+    } finally {
+      globalThis.document = prevDoc;
+      globalThis.window = prevWin;
+    }
   });
 
   it("renders entries without innerHTML, clears filter on Esc, and closes panel on dispose", async () => {

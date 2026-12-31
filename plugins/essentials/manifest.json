@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "y7nt-essentials",
   "name": "日常增强套件",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "官方仓库日常增强套件：直链跳转、窗口置顶、防 XSS Markdown 渲染、可选界面精简、演示隐私模糊模式与静默更新提示抑制。",
   "author": "psenY",
   "license": "MIT",
@@ -31,8 +31,18 @@
   ],
   "entry": {
     "main": "./dist/main.cjs",
-    "preload": "./dist/preload.cjs",
     "renderer": "./dist/renderer.mjs"
+  },
+  "ipcChannels": {
+    "invoke": [
+      "y7nt-essentials:direct-link:open",
+      "y7nt-essentials:window-pin:toggle",
+      "y7nt-essentials:window-pin:get-state",
+      "y7nt-essentials:config:get"
+    ],
+    "events": [
+      "y7nt-essentials:config:updated"
+    ]
   },
   "permissions": [
     "ipc:observe",

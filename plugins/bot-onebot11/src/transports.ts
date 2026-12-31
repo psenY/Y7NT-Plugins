@@ -18,6 +18,7 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type {
   EffectDisposer,
   PluginContext,
+  PluginLifecycleReason,
   RouterRequest,
   RouterResponse,
   WsConnection,
@@ -225,13 +226,18 @@ export class TransportManager {
     return this.reverseClients.size;
   }
 
-  dispose(): void {
+  dispose(options?: { reason?: PluginLifecycleReason }): void {
     this.disposed = true;
-    this.closeForwardClients(1001, "plugin deactivated");
+    const effectiveReason = options?.reason ?? this.opts.ctx.lifecycleReason;
+    const isReload = effectiveReason === "reload";
+    this.closeForwardClients(
+      isReload ? 1012 : 1001,
+      isReload ? "Service Restart" : "plugin deactivated",
+    );
     this.disposeList(this.httpDisposers);
     this.disposeList(this.wsDisposers);
     for (const client of this.reverseClients.values()) {
-      client.dispose();
+      client.dispose(isReload ? { code: 1012, reason: "Service Restart" } : undefined);
     }
     this.reverseClients.clear();
     this.webhookDispatcher.dispose();
@@ -510,7 +516,7 @@ class ReverseWsClient {
     this.socketListeners = [];
   }
 
-  dispose(): void {
+  dispose(options?: { code?: number; reason?: string }): void {
     this.disposed = true;
     if (this.reconnectTimer !== undefined) {
       clearTimeout(this.reconnectTimer);
@@ -521,7 +527,7 @@ class ReverseWsClient {
     if (sock) {
       this.detachSocketListeners(sock);
       try {
-        sock.close(1000, "plugin teardown");
+        sock.close(options?.code ?? 1000, options?.reason ?? "plugin teardown");
       } catch {
         // Ignore close errors.
       }

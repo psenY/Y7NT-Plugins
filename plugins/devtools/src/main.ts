@@ -308,6 +308,7 @@ export class DevtoolsController {
     ];
 
     for (const [channel, handler] of bindings) {
+      ipcMain.removeHandler(channel);
       ipcMain.handle(channel, (event, ...args) => {
         if (!this.isTrustedIpcSender(event)) {
           throw new Error("Rejected DevTools IPC call from untracked sender.");

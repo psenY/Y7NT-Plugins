@@ -10,13 +10,138 @@
  *   optional canvas-based local quick-save.
  */
 
+import type { RendererToolkitApi } from "@y7nt/sdk";
 import {
   DEFAULT_UTILITIES_CONFIG,
+  UTILITIES_IPC_CHANNELS,
   type PublicUtilitiesConfig,
+  normalizePublicConfig,
   redactConfigForRenderer,
 } from "./config";
-import { type QrGlobalLike, decodeQrLocal } from "./qr";
-import type { UtilitiesPreloadBridge } from "./preload";
+import { type QrGlobalLike, type QrOpenUrlResult, checkQrUrlForOpen, decodeQrLocal } from "./qr";
+import type { QuickSaveResult } from "./quick-save";
+import type { TranslateResult } from "./translate";
+
+export interface QuickSaveRequest {
+  filename: string;
+  data: Uint8Array;
+  fallbackExt?: string;
+}
+
+export interface UtilitiesPreloadBridge {
+  getConfig(): Promise<PublicUtilitiesConfig>;
+  onConfigUpdated(handler: (next: PublicUtilitiesConfig) => void): () => void;
+  translate(text: string, targetLang?: string): Promise<TranslateResult>;
+  openQrUrl(url: string): Promise<QrOpenUrlResult>;
+  quickSave(req: QuickSaveRequest): Promise<QuickSaveResult>;
+}
+
+export interface RendererActivateOptions {
+  signal?: AbortSignal;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object";
+}
+
+export function createBridgeFromToolkit(
+  toolkit: RendererToolkitApi,
+): UtilitiesPreloadBridge {
+  const invokeFn =
+    typeof toolkit.invoke === "function"
+      ? toolkit.invoke.bind(toolkit)
+      : toolkit.ipc?.invoke?.bind(toolkit.ipc);
+  const onFn =
+    typeof toolkit.on === "function"
+      ? toolkit.on.bind(toolkit)
+      : toolkit.ipc?.on?.bind(toolkit.ipc);
+
+  return Object.freeze({
+    async getConfig(): Promise<PublicUtilitiesConfig> {
+      if (!invokeFn) return redactConfigForRenderer(DEFAULT_UTILITIES_CONFIG);
+      const res = await invokeFn(UTILITIES_IPC_CHANNELS.GET_CONFIG);
+      return normalizePublicConfig(isRecord(res) ? res : null);
+    },
+
+    onConfigUpdated(handler: (next: PublicUtilitiesConfig) => void): () => void {
+      if (!onFn) return () => {};
+      return onFn(UTILITIES_IPC_CHANNELS.CONFIG_UPDATED, (payload) => {
+        handler(normalizePublicConfig(isRecord(payload) ? payload : null));
+      });
+    },
+
+    async translate(text: string, targetLang?: string): Promise<TranslateResult> {
+      if (typeof text !== "string" || text.trim().length === 0) {
+        return {
+          ok: false,
+          reason: "empty-text",
+          message: "Cannot translate empty text.",
+        };
+      }
+      if (!invokeFn) {
+        return {
+          ok: false,
+          reason: "invalid-response",
+          message: "IPC invoke unavailable.",
+        };
+      }
+      const res = await invokeFn(UTILITIES_IPC_CHANNELS.TRANSLATE, text, targetLang);
+      if (isRecord(res) && typeof res.ok === "boolean") {
+        return res as unknown as TranslateResult;
+      }
+      return {
+        ok: false,
+        reason: "invalid-response",
+        message: "Unexpected translate response from main process.",
+      };
+    },
+
+    async openQrUrl(url: string): Promise<QrOpenUrlResult> {
+      const check = checkQrUrlForOpen(url);
+      if (!check.allowed) {
+        return { ok: false, reason: check.reason };
+      }
+      if (!invokeFn) {
+        return { ok: false, reason: "ipc-unavailable" };
+      }
+      const res = await invokeFn(UTILITIES_IPC_CHANNELS.OPEN_QR_URL, check.url);
+      if (isRecord(res) && typeof res.ok === "boolean") {
+        return res as unknown as QrOpenUrlResult;
+      }
+      return { ok: false, reason: "invalid-response" };
+    },
+
+    async quickSave(req: QuickSaveRequest): Promise<QuickSaveResult> {
+      if (!req || typeof req.filename !== "string" || !(req.data instanceof Uint8Array)) {
+        return {
+          ok: false,
+          reason: "empty-data",
+          message: "Invalid quick-save request.",
+        };
+      }
+      if (!invokeFn) {
+        return {
+          ok: false,
+          reason: "io-error",
+          message: "IPC invoke unavailable.",
+        };
+      }
+      const res = await invokeFn(UTILITIES_IPC_CHANNELS.QUICK_SAVE, {
+        filename: req.filename,
+        data: req.data,
+        fallbackExt: req.fallbackExt,
+      });
+      if (isRecord(res) && typeof res.ok === "boolean") {
+        return res as unknown as QuickSaveResult;
+      }
+      return {
+        ok: false,
+        reason: "io-error",
+        message: "Unexpected quick-save response from main process.",
+      };
+    },
+  });
+}
 
 export interface UtilitiesRendererHandle {
   dispose(): void;
@@ -27,6 +152,7 @@ interface RendererMountDeps {
   doc?: Document;
   win?: Window;
   qrEnv?: QrGlobalLike;
+  signal?: AbortSignal;
 }
 
 const ROOT_ATTR = "data-y7nt-utilities-ui";
@@ -171,9 +297,15 @@ export function mountUtilitiesRenderer(
     return { dispose: () => undefined };
   }
 
+  const signal = deps.signal;
+  if (signal?.aborted) {
+    return { dispose: () => undefined };
+  }
+
   let config: PublicUtilitiesConfig = redactConfigForRenderer(DEFAULT_UTILITIES_CONFIG);
   let activeOverlay: HTMLElement | undefined;
   let disposed = false;
+  const isInactive = (): boolean => disposed || Boolean(signal?.aborted);
 
   const removeOverlay = (): void => {
     if (activeOverlay) {
@@ -292,7 +424,7 @@ export function mountUtilitiesRenderer(
       enabled: config.enableQrDecode,
       env: deps.qrEnv,
     });
-    if (disposed) {
+    if (isInactive()) {
       return;
     }
     if (!result.ok) {
@@ -345,7 +477,7 @@ export function mountUtilitiesRenderer(
       return;
     }
     const extracted = await extractImagePngBytes(doc, img);
-    if (disposed) {
+    if (isInactive()) {
       return;
     }
     if (!extracted.ok) {
@@ -357,7 +489,7 @@ export function mountUtilitiesRenderer(
       data: extracted.bytes,
       fallbackExt: ".png",
     });
-    if (disposed) {
+    if (isInactive()) {
       return;
     }
     if (res.ok) {
@@ -458,13 +590,18 @@ export function mountUtilitiesRenderer(
 
   let offConfigUpdated: (() => void) | undefined;
   if (bridge) {
-    void bridge.getConfig().then((initial) => {
-      if (!disposed) {
-        config = initial;
-      }
-    });
+    void bridge
+      .getConfig()
+      .then((initial) => {
+        if (!isInactive()) {
+          config = initial;
+        }
+      })
+      .catch(() => {
+        // Ignore transient config read error.
+      });
     offConfigUpdated = bridge.onConfigUpdated((next) => {
-      if (!disposed) {
+      if (!isInactive()) {
         config = next;
         if (!next.enableTranslate && activeOverlay?.getAttribute(ROOT_ATTR) === "selection") {
           removeOverlay();
@@ -473,34 +610,62 @@ export function mountUtilitiesRenderer(
     });
   }
 
-  return {
-    dispose: () => {
-      if (disposed) {
-        return;
-      }
-      disposed = true;
-      removeOverlay();
-      doc.removeEventListener("mouseup", onSelectionTrigger);
-      doc.removeEventListener("keyup", onSelectionTrigger);
-      doc.removeEventListener("contextmenu", onContextMenu);
-      doc.removeEventListener("mousedown", onMouseDown);
-      doc.removeEventListener("keydown", onKeyDown);
-      win.removeEventListener("scroll", onScroll);
-      if (offConfigUpdated) {
-        offConfigUpdated();
-      }
-    },
+  let onAbort: (() => void) | undefined;
+
+  const dispose = (): void => {
+    if (disposed) {
+      return;
+    }
+    disposed = true;
+    if (onAbort && signal) {
+      signal.removeEventListener("abort", onAbort);
+      onAbort = undefined;
+    }
+    removeOverlay();
+    doc.removeEventListener("mouseup", onSelectionTrigger);
+    doc.removeEventListener("keyup", onSelectionTrigger);
+    doc.removeEventListener("contextmenu", onContextMenu);
+    doc.removeEventListener("mousedown", onMouseDown);
+    doc.removeEventListener("keydown", onKeyDown);
+    win.removeEventListener("scroll", onScroll);
+    if (offConfigUpdated) {
+      offConfigUpdated();
+    }
   };
+
+  if (signal) {
+    onAbort = () => dispose();
+    signal.addEventListener("abort", onAbort, { once: true });
+  }
+
+  return { dispose };
 }
 
 let activeRenderer: UtilitiesRendererHandle | undefined;
 
-export function activate(): void {
+export function activate(
+  toolkit?: RendererToolkitApi,
+  options: RendererActivateOptions = {},
+): () => void {
+  if (options.signal?.aborted) {
+    return () => {};
+  }
   if (activeRenderer) {
     activeRenderer.dispose();
     activeRenderer = undefined;
   }
-  activeRenderer = mountUtilitiesRenderer();
+  const bridge = toolkit ? createBridgeFromToolkit(toolkit) : getGlobalBridge();
+  const handle = mountUtilitiesRenderer({
+    bridge,
+    signal: options.signal,
+  });
+  activeRenderer = handle;
+  return () => {
+    handle.dispose();
+    if (activeRenderer === handle) {
+      activeRenderer = undefined;
+    }
+  };
 }
 
 export function deactivate(): void {
@@ -510,3 +675,8 @@ export function deactivate(): void {
     handle.dispose();
   }
 }
+
+export default {
+  activate,
+  deactivate,
+};

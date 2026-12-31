@@ -383,6 +383,7 @@ export class StyleStudioController {
     ];
 
     for (const [channel, handler] of bindings) {
+      ipcMain.removeHandler(channel);
       ipcMain.handle(channel, handler);
       this.disposers.push(() => {
         ipcMain.removeHandler(channel);

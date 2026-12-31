@@ -1,6 +1,6 @@
 {
   "name": "y7nt-devtools",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "官方仓库标准权限调试与性能面板插件",
   "type": "module",

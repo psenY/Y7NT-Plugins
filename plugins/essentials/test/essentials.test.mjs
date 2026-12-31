@@ -12,7 +12,6 @@ const SRC_DIR = join(PLUGIN_ROOT, "src");
 const DIST_DIR = join(PLUGIN_ROOT, "dist");
 
 const mainBundle = require(join(DIST_DIR, "main.cjs"));
-const preloadBundle = require(join(DIST_DIR, "preload.cjs"));
 const rendererBundle = await import(pathToFileURL(join(DIST_DIR, "renderer.mjs")).href);
 
 // Also load pure source helpers compiled directly by building a lightweight check on bundles/exports.
@@ -408,8 +407,17 @@ describe("y7nt-essentials manifest & static guardrails", () => {
     ]);
     assert.deepEqual(manifest.entry, {
       main: "./dist/main.cjs",
-      preload: "./dist/preload.cjs",
       renderer: "./dist/renderer.mjs",
+    });
+    assert.equal(existsSync(join(SRC_DIR, "preload.ts")), false);
+    assert.deepEqual(manifest.ipcChannels, {
+      invoke: [
+        "y7nt-essentials:direct-link:open",
+        "y7nt-essentials:window-pin:toggle",
+        "y7nt-essentials:window-pin:get-state",
+        "y7nt-essentials:config:get",
+      ],
+      events: ["y7nt-essentials:config:updated"],
     });
     assert.deepEqual(manifest.permissions, [
       "ipc:observe",
@@ -427,7 +435,7 @@ describe("y7nt-essentials manifest & static guardrails", () => {
     assert.equal(manifest.configSchema.quietUpdate.default, true);
     assert.equal(Object.keys(pkg.dependencies ?? {}).length, 0);
     assert.ok(existsSync(join(DIST_DIR, "main.cjs")));
-    assert.ok(existsSync(join(DIST_DIR, "preload.cjs")));
+    assert.equal(existsSync(join(DIST_DIR, "preload.cjs")), false);
     assert.ok(existsSync(join(DIST_DIR, "renderer.mjs")));
   });
 
@@ -1039,24 +1047,34 @@ describe("activate/deactivate lifecycle, hot config reload, and preload bridge",
     await mock.runEffectsLifo();
   });
 
-  it("preload bridge blocks unsafe URLs before invoking IPC and unwraps redirects", async () => {
+  it("toolkit bridge blocks unsafe URLs before invoking IPC, tags styles, and honors AbortSignal", async () => {
     const invoked = [];
     const listeners = new Map();
-    const bridge = preloadBundle.createPreloadBridge({
+    const toolkit = {
       async invoke(channel, ...args) {
         invoked.push({ channel, args });
         if (channel === "y7nt-essentials:window-pin:toggle") return true;
         if (channel === "y7nt-essentials:window-pin:get-state") return true;
-        if (channel === "y7nt-essentials:config:get") return { directLink: true };
+        if (channel === "y7nt-essentials:config:get") {
+          return {
+            directLink: true,
+            windowOnTop: true,
+            markdownRender: true,
+            uiDeclutter: true,
+            demoPrivacyMode: true,
+            quietUpdate: true,
+          };
+        }
         return { ok: true, url: args[0], via: "shell" };
       },
       on(channel, fn) {
         listeners.set(channel, fn);
+        return () => {
+          if (listeners.get(channel) === fn) listeners.delete(channel);
+        };
       },
-      removeListener(channel, fn) {
-        if (listeners.get(channel) === fn) listeners.delete(channel);
-      },
-    });
+    };
+    const bridge = rendererBundle.createBridgeFromToolkit(toolkit);
 
     const blocked = await bridge.openDirectLink("javascript:alert(1)");
     assert.equal(blocked.ok, false);
@@ -1078,10 +1096,50 @@ describe("activate/deactivate lifecycle, hot config reload, and preload bridge",
     const unsub = bridge.onConfigUpdated((next) => {
       received = next;
     });
-    listeners.get("y7nt-essentials:config:updated")?.({}, { uiDeclutter: true });
+    listeners.get("y7nt-essentials:config:updated")?.({ uiDeclutter: true });
     assert.equal(received.uiDeclutter, true);
     unsub();
     assert.equal(listeners.has("y7nt-essentials:config:updated"), false);
+
+    // Verify activate(toolkit, { signal }) tags all 3 style tags and cleans up on deactivate
+    const doc = createFakeDocument();
+    doc.childNodes.push(doc.documentElement);
+    const msgContainer = doc.createElement("div");
+    msgContainer.setAttribute("class", "chat-msg-area");
+    msgContainer.setAttribute("data-y7nt-message-container", "1");
+    doc.body.appendChild(msgContainer);
+    const prevDoc = globalThis.document;
+    globalThis.document = doc;
+    try {
+      const ac = new AbortController();
+      await rendererBundle.activate(toolkit, { signal: ac.signal });
+      for (const id of [
+        "y7nt-essentials-markdown-css",
+        "y7nt-essentials-declutter-css",
+        "y7nt-essentials-demo-privacy-css",
+      ]) {
+        const el = doc.getElementById(id);
+        assert.ok(el, `${id} must be mounted`);
+        assert.equal(el.getAttribute("data-y7nt-plugin"), "y7nt-essentials");
+      }
+
+      rendererBundle.deactivate();
+      for (const id of [
+        "y7nt-essentials-markdown-css",
+        "y7nt-essentials-declutter-css",
+        "y7nt-essentials-demo-privacy-css",
+      ]) {
+        assert.equal(doc.getElementById(id), null, `${id} must be removed on deactivate`);
+      }
+
+      // Already-aborted signal must not mount anything
+      const aborted = new AbortController();
+      aborted.abort();
+      await rendererBundle.activate(toolkit, { signal: aborted.signal });
+      assert.equal(doc.getElementById("y7nt-essentials-declutter-css"), null);
+    } finally {
+      globalThis.document = prevDoc;
+    }
   });
 
   it("rejects SMB UNC browser executable paths via openExternal", async () => {

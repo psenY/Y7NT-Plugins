@@ -1,24 +1,72 @@
+import type { RendererToolkitApi } from "@y7nt/sdk";
 import {
   DEFAULT_DEVTOOLS_CONFIG,
+  DEVTOOLS_IPC_CHANNELS,
+  PLUGIN_ID,
   type CapturedIpcEntry,
+  type DevtoolsActionResult,
   type DevtoolsBridge,
+  type DevtoolsConfig,
   type DevtoolsState,
+  type DiagnosticExportResult,
   type PerfWaterfallSnapshot,
   type SnifferDirectionFilter,
   type SnifferFilterInput,
+  type SnifferStatus,
 } from "./types";
 
 const UI_STYLE_ID = "y7nt-devtools:ui";
 const UI_DATA_ATTR = "data-y7nt-devtools-ui";
+const PLUGIN_STYLE_ATTR = "data-y7nt-plugin";
+
+export interface RendererActivateOptions {
+  signal?: AbortSignal;
+}
+
+export function createBridgeFromToolkit(toolkit: RendererToolkitApi): DevtoolsBridge {
+  const invokeFn =
+    typeof toolkit.invoke === "function"
+      ? toolkit.invoke.bind(toolkit)
+      : toolkit.ipc?.invoke?.bind(toolkit.ipc);
+  const call = <T>(channel: string, ...args: unknown[]): Promise<T> => {
+    if (!invokeFn) {
+      return Promise.reject(new Error("IPC invoke unavailable"));
+    }
+    return invokeFn(channel, ...args) as Promise<T>;
+  };
+
+  return Object.freeze({
+    openPanel: () => call<DevtoolsActionResult<DevtoolsState>>(DEVTOOLS_IPC_CHANNELS.openPanel),
+    closePanel: () => call<DevtoolsActionResult<DevtoolsState>>(DEVTOOLS_IPC_CHANNELS.closePanel),
+    getState: () => call<DevtoolsState>(DEVTOOLS_IPC_CHANNELS.getState),
+    startCapture: (filter: SnifferFilterInput) =>
+      call<DevtoolsActionResult<SnifferStatus>>(DEVTOOLS_IPC_CHANNELS.startCapture, filter),
+    stopCapture: () => call<DevtoolsActionResult<SnifferStatus>>(DEVTOOLS_IPC_CHANNELS.stopCapture),
+    clearEntries: () => call<DevtoolsActionResult<SnifferStatus>>(DEVTOOLS_IPC_CHANNELS.clearEntries),
+    async getEntries(limit?: number, query?: string): Promise<CapturedIpcEntry[]> {
+      const result = await call<unknown>(DEVTOOLS_IPC_CHANNELS.getEntries, limit, query);
+      return Array.isArray(result) ? (result as CapturedIpcEntry[]) : [];
+    },
+    getPerfSnapshot: (sampleEventLoopMs?: number) =>
+      call<PerfWaterfallSnapshot>(DEVTOOLS_IPC_CHANNELS.getPerfSnapshot, sampleEventLoopMs),
+    exportDiagnostics: (persistToDisk = false) =>
+      call<DiagnosticExportResult>(DEVTOOLS_IPC_CHANNELS.exportDiagnostics, persistToDisk),
+    updateConfig: (partial: Partial<DevtoolsConfig>) =>
+      call<DevtoolsActionResult<DevtoolsConfig>>(DEVTOOLS_IPC_CHANNELS.updateConfig, partial),
+  });
+}
 
 function ensureUiStyles(doc: Document): void {
   const head = doc.head ?? doc.documentElement;
   if (!head) return;
-  if (head.querySelector(`style[${UI_DATA_ATTR}="${UI_STYLE_ID}"]`)) {
+  const existing = head.querySelector(`style[${UI_DATA_ATTR}="${UI_STYLE_ID}"]`);
+  if (existing) {
+    existing.setAttribute(PLUGIN_STYLE_ATTR, PLUGIN_ID);
     return;
   }
   const styleEl = doc.createElement("style");
   styleEl.setAttribute(UI_DATA_ATTR, UI_STYLE_ID);
+  styleEl.setAttribute(PLUGIN_STYLE_ATTR, PLUGIN_ID);
   styleEl.textContent = [
     ".y7dt-root {",
     "  display: flex;",
@@ -502,22 +550,111 @@ export function mountDevtoolsUI(
   };
 }
 
-function registerRendererMountHelper(): void {
-  if (typeof window === "undefined") {
-    return;
+let activeCleanup: (() => void) | undefined;
+
+export function activate(
+  toolkit?: RendererToolkitApi,
+  options: RendererActivateOptions = {},
+): () => void {
+  if (options.signal?.aborted) {
+    return () => {};
   }
+  if (activeCleanup) {
+    activeCleanup();
+    activeCleanup = undefined;
+  }
+  if (typeof window === "undefined") {
+    return () => {};
+  }
+
   const winRecord = window as unknown as Record<string, unknown>;
-  winRecord["__y7ntDevtoolsMount"] = (container: HTMLElement): DevtoolsUIHandle | undefined => {
-    const bridgeCandidate = winRecord["y7ntDevtools"];
-    if (!bridgeCandidate || typeof bridgeCandidate !== "object") {
+  const bridge = toolkit
+    ? createBridgeFromToolkit(toolkit)
+    : (() => {
+        const candidate = winRecord["y7ntDevtools"];
+        if (candidate && typeof candidate === "object") {
+          const b = candidate as DevtoolsBridge;
+          if (typeof b.openPanel === "function" && typeof b.closePanel === "function") {
+            return b;
+          }
+        }
+        return undefined;
+      })();
+
+  if (!bridge) {
+    return () => {};
+  }
+
+  let disposed = false;
+  const mountedHandles = new Set<DevtoolsUIHandle>();
+
+  const mountFn = (container: HTMLElement): DevtoolsUIHandle | undefined => {
+    if (disposed || options.signal?.aborted) {
       return undefined;
     }
-    const bridge = bridgeCandidate as DevtoolsBridge;
-    if (typeof bridge.openPanel !== "function" || typeof bridge.closePanel !== "function") {
-      return undefined;
-    }
-    return mountDevtoolsUI(container, bridge, container.ownerDocument ?? document);
+    const doc = container.ownerDocument ?? (typeof document !== "undefined" ? document : undefined);
+    if (!doc) return undefined;
+    const handle = mountDevtoolsUI(container, bridge, doc);
+    mountedHandles.add(handle);
+    const originalDispose = handle.dispose.bind(handle);
+    handle.dispose = () => {
+      mountedHandles.delete(handle);
+      originalDispose();
+    };
+    return handle;
   };
+
+  winRecord["__y7ntDevtoolsMount"] = mountFn;
+
+  let onAbort: (() => void) | undefined;
+
+  const cleanup = (): void => {
+    if (disposed) return;
+    disposed = true;
+    if (onAbort && options.signal) {
+      options.signal.removeEventListener("abort", onAbort);
+      onAbort = undefined;
+    }
+    for (const handle of [...mountedHandles]) {
+      handle.dispose();
+    }
+    mountedHandles.clear();
+    void bridge.closePanel().catch(() => {
+      // Best-effort close notification during teardown.
+    });
+    if (winRecord["__y7ntDevtoolsMount"] === mountFn) {
+      delete winRecord["__y7ntDevtoolsMount"];
+    }
+    if (typeof document !== "undefined" && typeof document.querySelectorAll === "function") {
+      for (const selector of [
+        `style[${PLUGIN_STYLE_ATTR}="${PLUGIN_ID}"]`,
+        `style[${UI_DATA_ATTR}="${UI_STYLE_ID}"]`,
+      ]) {
+        const nodes = document.querySelectorAll(selector);
+        for (let i = 0; i < nodes.length; i++) {
+          nodes[i]?.remove();
+        }
+      }
+    }
+    if (activeCleanup === cleanup) {
+      activeCleanup = undefined;
+    }
+  };
+
+  if (options.signal) {
+    onAbort = () => cleanup();
+    options.signal.addEventListener("abort", onAbort, { once: true });
+  }
+
+  activeCleanup = cleanup;
+  return cleanup;
 }
 
-registerRendererMountHelper();
+export function deactivate(): void {
+  activeCleanup?.();
+}
+
+export default {
+  activate,
+  deactivate,
+};

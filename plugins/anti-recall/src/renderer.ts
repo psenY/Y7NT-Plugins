@@ -8,12 +8,69 @@
  * - Non-intrusive subtle gray badge + searchable recall history modal (`Esc` to close).
  */
 
-import type { AntiRecallRendererBridge } from "./preload";
-import type { RecallRecord } from "./types";
+import type { RendererToolkitApi } from "@y7nt/sdk";
+import {
+  IPC_UI_CHANNELS,
+  PLUGIN_ID,
+  type AntiRecallStateSnapshot,
+  type RecallQuery,
+  type RecallRecord,
+} from "./types";
 
 const STYLE_ELEMENT_ID = "y7nt-anti-recall-style";
+const PLUGIN_STYLE_ATTR = "data-y7nt-plugin";
 const MODAL_ELEMENT_ID = "y7nt-anti-recall-modal";
 const DEFAULT_BADGE_TEXT = "已撤回";
+
+export interface AntiRecallRendererBridge {
+  getState(): Promise<AntiRecallStateSnapshot>;
+  getHistory(query?: RecallQuery): Promise<RecallRecord[]>;
+  clearHistory(): Promise<number>;
+  onRecalled(handler: (record: RecallRecord) => void): () => void;
+  onStateChange(handler: (state: AntiRecallStateSnapshot) => void): () => void;
+}
+
+export interface RendererActivateOptions {
+  signal?: AbortSignal;
+}
+
+export function createBridgeFromToolkit(
+  toolkit: RendererToolkitApi,
+): AntiRecallRendererBridge {
+  const invokeFn = typeof toolkit.invoke === "function" ? toolkit.invoke.bind(toolkit) : toolkit.ipc?.invoke?.bind(toolkit.ipc);
+  const onFn = typeof toolkit.on === "function" ? toolkit.on.bind(toolkit) : toolkit.ipc?.on?.bind(toolkit.ipc);
+
+  return Object.freeze({
+    getState: async () => {
+      if (!invokeFn) throw new Error("IPC invoke unavailable");
+      return (await invokeFn(IPC_UI_CHANNELS.getState)) as AntiRecallStateSnapshot;
+    },
+    getHistory: async (query?: RecallQuery) => {
+      if (!invokeFn) throw new Error("IPC invoke unavailable");
+      return (await invokeFn(IPC_UI_CHANNELS.getHistory, query)) as RecallRecord[];
+    },
+    clearHistory: async () => {
+      if (!invokeFn) throw new Error("IPC invoke unavailable");
+      return (await invokeFn(IPC_UI_CHANNELS.clearHistory)) as number;
+    },
+    onRecalled: (handler: (record: RecallRecord) => void): (() => void) => {
+      if (!onFn) return () => {};
+      return onFn(IPC_UI_CHANNELS.recalledEvent, (payload) => {
+        if (payload && typeof payload === "object") {
+          handler(payload as RecallRecord);
+        }
+      });
+    },
+    onStateChange: (handler: (state: AntiRecallStateSnapshot) => void): (() => void) => {
+      if (!onFn) return () => {};
+      return onFn(IPC_UI_CHANNELS.stateEvent, (payload) => {
+        if (payload && typeof payload === "object") {
+          handler(payload as AntiRecallStateSnapshot);
+        }
+      });
+    },
+  });
+}
 
 const SAFE_STYLES = `
 .y7nt-ar-badge {
@@ -203,9 +260,14 @@ function clearElementChildren(el: Element): void {
 }
 
 export function ensureStyles(doc: Document): void {
-  if (doc.getElementById(STYLE_ELEMENT_ID)) return;
+  const existing = doc.getElementById(STYLE_ELEMENT_ID);
+  if (existing) {
+    existing.setAttribute(PLUGIN_STYLE_ATTR, PLUGIN_ID);
+    return;
+  }
   const style = doc.createElement("style");
   style.id = STYLE_ELEMENT_ID;
+  style.setAttribute(PLUGIN_STYLE_ATTR, PLUGIN_ID);
   style.textContent = SAFE_STYLES;
   const target = doc.head ?? doc.documentElement;
   target?.appendChild(style);
@@ -438,9 +500,16 @@ export function createRecallHistoryModal(
 
 let activeRendererCleanup: (() => void) | undefined;
 
-export function activateRenderer(): () => void {
+export function activate(
+  toolkit?: RendererToolkitApi,
+  options: RendererActivateOptions = {},
+): () => void {
+  if (options.signal?.aborted) {
+    return () => {};
+  }
   if (activeRendererCleanup) {
-    return activeRendererCleanup;
+    activeRendererCleanup();
+    activeRendererCleanup = undefined;
   }
   if (typeof document === "undefined" || typeof window === "undefined") {
     return () => {};
@@ -455,13 +524,15 @@ export function activateRenderer(): () => void {
 
   ensureStyles(document);
 
+  let disposed = false;
   let currentModal: RecallModalHandle | undefined;
   const cachedRecalls: RecallRecord[] = [];
   const disposers: Array<() => void> = [];
 
-  const bridge = win.y7ntAntiRecall;
+  const bridge = toolkit ? createBridgeFromToolkit(toolkit) : win.y7ntAntiRecall;
   if (bridge) {
     const offRecalled = bridge.onRecalled((record) => {
+      if (disposed || options.signal?.aborted) return;
       const idx = cachedRecalls.findIndex((r) => r.msgId === record.msgId);
       if (idx >= 0) {
         cachedRecalls.splice(idx, 1);
@@ -475,22 +546,27 @@ export function activateRenderer(): () => void {
   }
 
   const openHistory = async (): Promise<void> => {
+    if (disposed || options.signal?.aborted) return;
     if (bridge) {
       try {
         const latest = await bridge.getHistory();
+        if (disposed || options.signal?.aborted) return;
         cachedRecalls.length = 0;
         cachedRecalls.push(...latest);
       } catch {
         // Fallback to local session list if IPC unavailable
       }
     }
+    if (disposed || options.signal?.aborted) return;
 
     currentModal = createRecallHistoryModal(document, {
       records: cachedRecalls,
       onClear: async () => {
+        if (disposed || options.signal?.aborted) return;
         if (bridge) {
           await bridge.clearHistory();
         }
+        if (disposed || options.signal?.aborted) return;
         cachedRecalls.length = 0;
         currentModal?.updateRecords(cachedRecalls);
       },
@@ -509,6 +585,8 @@ export function activateRenderer(): () => void {
   win.__y7ntAntiRecallCreateBadge = createInlineBadge;
 
   const cleanup = (): void => {
+    if (disposed) return;
+    disposed = true;
     currentModal?.close();
     currentModal = undefined;
     for (let i = disposers.length - 1; i >= 0; i--) {
@@ -525,20 +603,38 @@ export function activateRenderer(): () => void {
     if (styleEl && styleEl.parentNode) {
       styleEl.parentNode.removeChild(styleEl);
     }
+    if (typeof document.querySelectorAll === "function") {
+      const tagged = document.querySelectorAll(`style[${PLUGIN_STYLE_ATTR}="${PLUGIN_ID}"]`);
+      for (let i = 0; i < tagged.length; i++) {
+        const node = tagged[i];
+        if (node && node.parentNode) {
+          node.parentNode.removeChild(node);
+        }
+      }
+    }
     if (activeRendererCleanup === cleanup) {
       activeRendererCleanup = undefined;
     }
   };
 
+  if (options.signal) {
+    const onAbort = (): void => cleanup();
+    options.signal.addEventListener("abort", onAbort, { once: true });
+    disposers.push(() => options.signal?.removeEventListener("abort", onAbort));
+  }
+
   activeRendererCleanup = cleanup;
   return cleanup;
 }
 
-export function deactivateRenderer(): void {
+export function deactivate(): void {
   activeRendererCleanup?.();
 }
 
+export const activateRenderer = activate;
+export const deactivateRenderer = deactivate;
+
 export default {
-  activate: activateRenderer,
-  deactivate: deactivateRenderer,
+  activate,
+  deactivate,
 };

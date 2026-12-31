@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "y7nt-style-studio",
   "name": "样式工坊",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "官方仓库标准权限样式工坊：CSS 片段热重载、字体与强调色定制、本地壁纸层与一键安全重置。",
   "author": "Y7NT Contributors",
   "license": "MIT",
@@ -29,8 +29,21 @@
   ],
   "entry": {
     "main": "./dist/main.cjs",
-    "preload": "./dist/preload.cjs",
     "renderer": "./dist/renderer.mjs"
+  },
+  "ipcChannels": {
+    "invoke": [
+      "y7nt-style-studio:getState",
+      "y7nt-style-studio:saveSnippet",
+      "y7nt-style-studio:deleteSnippet",
+      "y7nt-style-studio:setSnippetEnabled",
+      "y7nt-style-studio:reorderSnippets",
+      "y7nt-style-studio:updateConfig",
+      "y7nt-style-studio:resetStyles"
+    ],
+    "events": [
+      "y7nt-style-studio:stylesUpdated"
+    ]
   },
   "permissions": [
     "fs:plugin-data",

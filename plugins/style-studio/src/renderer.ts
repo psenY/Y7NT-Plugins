@@ -1,15 +1,69 @@
+import type { RendererToolkitApi } from "@y7nt/sdk";
 import {
   DEFAULT_STYLE_CONFIG,
   STYLE_DATA_ATTR,
+  STYLE_STUDIO_IPC_CHANNELS,
   type SnippetSummary,
   type StylePayload,
+  type StyleStudioActionResult,
   type StyleStudioBridge,
   type StyleStudioConfig,
   type StyleStudioState,
+  type StyleStudioUpdatePayload,
 } from "./types";
 
+const PLUGIN_ID = "y7nt-style-studio";
+const PLUGIN_STYLE_ATTR = "data-y7nt-plugin";
 const UI_STYLE_ID = "y7nt-style-studio:ui";
 const UI_DATA_ATTR = "data-y7nt-style-ui";
+
+export interface RendererActivateOptions {
+  signal?: AbortSignal;
+}
+
+function isRecordValue(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function createBridgeFromToolkit(toolkit: RendererToolkitApi): StyleStudioBridge {
+  const invokeFn =
+    typeof toolkit.invoke === "function"
+      ? toolkit.invoke.bind(toolkit)
+      : toolkit.ipc?.invoke?.bind(toolkit.ipc);
+  const onFn =
+    typeof toolkit.on === "function"
+      ? toolkit.on.bind(toolkit)
+      : toolkit.ipc?.on?.bind(toolkit.ipc);
+  const call = <T>(channel: string, ...args: unknown[]): Promise<T> => {
+    if (!invokeFn) {
+      return Promise.reject(new Error("IPC invoke unavailable"));
+    }
+    return invokeFn(channel, ...args) as Promise<T>;
+  };
+
+  return Object.freeze({
+    getState: () => call<StyleStudioState>(STYLE_STUDIO_IPC_CHANNELS.getState),
+    saveSnippet: (name: string, content: string) =>
+      call<StyleStudioActionResult>(STYLE_STUDIO_IPC_CHANNELS.saveSnippet, name, content),
+    deleteSnippet: (name: string) =>
+      call<StyleStudioActionResult>(STYLE_STUDIO_IPC_CHANNELS.deleteSnippet, name),
+    setSnippetEnabled: (name: string, enabled: boolean) =>
+      call<StyleStudioActionResult>(STYLE_STUDIO_IPC_CHANNELS.setSnippetEnabled, name, enabled),
+    reorderSnippets: (order: readonly string[]) =>
+      call<StyleStudioActionResult>(STYLE_STUDIO_IPC_CHANNELS.reorderSnippets, [...order]),
+    updateConfig: (partial: Partial<StyleStudioConfig>) =>
+      call<StyleStudioActionResult>(STYLE_STUDIO_IPC_CHANNELS.updateConfig, partial),
+    resetStyles: () => call<StyleStudioActionResult>(STYLE_STUDIO_IPC_CHANNELS.resetStyles),
+    onStylesUpdated: (handler: (payload: StyleStudioUpdatePayload) => void): (() => void) => {
+      if (!onFn) return () => {};
+      return onFn(STYLE_STUDIO_IPC_CHANNELS.stylesUpdated, (payload) => {
+        if (isRecordValue(payload)) {
+          handler(payload as unknown as StyleStudioUpdatePayload);
+        }
+      });
+    },
+  });
+}
 
 export function applyStylePayloads(doc: Document, payloads: readonly StylePayload[]): void {
   const head = doc.head ?? doc.documentElement;
@@ -31,6 +85,7 @@ export function applyStylePayloads(doc: Document, payloads: readonly StylePayloa
     keepIds.add(payload.id);
     const current = existing.get(payload.id);
     if (current) {
+      current.setAttribute(PLUGIN_STYLE_ATTR, PLUGIN_ID);
       if (current.textContent !== payload.css) {
         current.textContent = payload.css;
       }
@@ -38,6 +93,7 @@ export function applyStylePayloads(doc: Document, payloads: readonly StylePayloa
     }
     const styleEl = doc.createElement("style");
     styleEl.setAttribute(STYLE_DATA_ATTR, payload.id);
+    styleEl.setAttribute(PLUGIN_STYLE_ATTR, PLUGIN_ID);
     styleEl.textContent = payload.css;
     head.appendChild(styleEl);
   }
@@ -71,12 +127,13 @@ export function installStyleStudioRuntime(
   doc: Document,
   bridge: StyleStudioBridge,
   win?: Window,
+  options: RendererActivateOptions = {},
 ): () => void {
   const targetWindow = win ?? doc.defaultView ?? undefined;
   let disposed = false;
 
   const unsubscribe = bridge.onStylesUpdated((payload) => {
-    if (disposed) return;
+    if (disposed || options.signal?.aborted) return;
     if (payload.reset) {
       clearAllStyles(doc);
       return;
@@ -85,7 +142,7 @@ export function installStyleStudioRuntime(
   });
 
   const handleKeydown = (event: Event) => {
-    if (disposed) return;
+    if (disposed || options.signal?.aborted) return;
     const keyEvent = event as KeyboardEvent;
     if (!isEmergencyResetShortcut(keyEvent)) return;
     keyEvent.preventDefault();
@@ -102,7 +159,7 @@ export function installStyleStudioRuntime(
   void bridge
     .getState()
     .then((state) => {
-      if (disposed) return;
+      if (disposed || options.signal?.aborted) return;
       if (state.reset) {
         clearAllStyles(doc);
       } else {
@@ -125,11 +182,14 @@ export function installStyleStudioRuntime(
 function ensureUiStyles(doc: Document): void {
   const head = doc.head ?? doc.documentElement;
   if (!head) return;
-  if (head.querySelector(`style[${UI_DATA_ATTR}="${UI_STYLE_ID}"]`)) {
+  const existing = head.querySelector(`style[${UI_DATA_ATTR}="${UI_STYLE_ID}"]`);
+  if (existing) {
+    existing.setAttribute(PLUGIN_STYLE_ATTR, PLUGIN_ID);
     return;
   }
   const styleEl = doc.createElement("style");
   styleEl.setAttribute(UI_DATA_ATTR, UI_STYLE_ID);
+  styleEl.setAttribute(PLUGIN_STYLE_ATTR, PLUGIN_ID);
   styleEl.textContent = [
     ".y7ss-root {",
     "  display: flex;",
@@ -561,26 +621,112 @@ export function mountStyleStudioUI(
   };
 }
 
-function tryAutoInstallRenderer(): void {
+let activeCleanup: (() => void) | undefined;
+
+export function activate(
+  toolkit?: RendererToolkitApi,
+  options: RendererActivateOptions = {},
+): () => void {
+  if (options.signal?.aborted) {
+    return () => {};
+  }
+  if (activeCleanup) {
+    activeCleanup();
+    activeCleanup = undefined;
+  }
   if (typeof window === "undefined" || typeof document === "undefined") {
-    return;
+    return () => {};
   }
+
   const winRecord = window as unknown as Record<string, unknown>;
-  const bridgeCandidate = winRecord["y7ntStyleStudio"];
-  if (!bridgeCandidate || typeof bridgeCandidate !== "object") {
-    return;
+  const bridge = toolkit
+    ? createBridgeFromToolkit(toolkit)
+    : (() => {
+        const candidate = winRecord["y7ntStyleStudio"];
+        if (candidate && typeof candidate === "object") {
+          const b = candidate as StyleStudioBridge;
+          if (typeof b.getState === "function" && typeof b.onStylesUpdated === "function") {
+            return b;
+          }
+        }
+        return undefined;
+      })();
+
+  if (!bridge) {
+    return () => {};
   }
-  const bridge = bridgeCandidate as StyleStudioBridge;
-  if (typeof bridge.getState !== "function" || typeof bridge.onStylesUpdated !== "function") {
-    return;
-  }
-  const dispose = installStyleStudioRuntime(document, bridge, window);
-  winRecord["__y7ntStyleStudioDispose"] = dispose;
-  winRecord["__y7ntStyleStudioMount"] = (
-    container: HTMLElement,
-  ): StyleStudioUIHandle => {
-    return mountStyleStudioUI(container, bridge, container.ownerDocument ?? document);
+
+  const doc = document;
+  let disposed = false;
+  const mountedHandles = new Set<StyleStudioUIHandle>();
+  const disposeRuntime = installStyleStudioRuntime(doc, bridge, window, options);
+
+  const mountFn = (container: HTMLElement): StyleStudioUIHandle => {
+    const targetDoc = container.ownerDocument ?? doc;
+    const handle = mountStyleStudioUI(container, bridge, targetDoc);
+    mountedHandles.add(handle);
+    const originalDispose = handle.dispose.bind(handle);
+    handle.dispose = () => {
+      mountedHandles.delete(handle);
+      originalDispose();
+    };
+    return handle;
   };
+
+  let onAbort: (() => void) | undefined;
+
+  const cleanup = (): void => {
+    if (disposed) return;
+    disposed = true;
+    if (onAbort && options.signal) {
+      options.signal.removeEventListener("abort", onAbort);
+      onAbort = undefined;
+    }
+    for (const handle of [...mountedHandles]) {
+      handle.dispose();
+    }
+    mountedHandles.clear();
+    disposeRuntime();
+    clearAllStyles(doc);
+    if (typeof doc.querySelectorAll === "function") {
+      for (const selector of [
+        `style[${PLUGIN_STYLE_ATTR}="${PLUGIN_ID}"]`,
+        `style[${UI_DATA_ATTR}="${UI_STYLE_ID}"]`,
+      ]) {
+        const nodes = doc.querySelectorAll(selector);
+        for (let i = 0; i < nodes.length; i++) {
+          nodes[i]?.remove();
+        }
+      }
+    }
+    if (winRecord["__y7ntStyleStudioDispose"] === cleanup) {
+      delete winRecord["__y7ntStyleStudioDispose"];
+    }
+    if (winRecord["__y7ntStyleStudioMount"] === mountFn) {
+      delete winRecord["__y7ntStyleStudioMount"];
+    }
+    if (activeCleanup === cleanup) {
+      activeCleanup = undefined;
+    }
+  };
+
+  winRecord["__y7ntStyleStudioDispose"] = cleanup;
+  winRecord["__y7ntStyleStudioMount"] = mountFn;
+
+  if (options.signal) {
+    onAbort = () => cleanup();
+    options.signal.addEventListener("abort", onAbort, { once: true });
+  }
+
+  activeCleanup = cleanup;
+  return cleanup;
 }
 
-tryAutoInstallRenderer();
+export function deactivate(): void {
+  activeCleanup?.();
+}
+
+export default {
+  activate,
+  deactivate,
+};

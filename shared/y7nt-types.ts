@@ -71,6 +71,15 @@ export interface PluginEnginesSpec {
   qqnt?: string;
 }
 
+export interface PluginIpcChannelsSpec {
+  /** Explicitly allowed ipcRenderer.invoke channels for this plugin renderer. */
+  invoke?: string[];
+  /** Explicitly allowed ipcRenderer.on event channels for this plugin renderer. */
+  events?: string[];
+}
+
+export type PluginLifecycleReason = "reload" | "disable" | "uninstall" | "shutdown";
+
 export interface PluginEntryPoints {
   /** Main-process entrypoint (relative to plugin root). */
   main?: string;
@@ -154,6 +163,8 @@ export interface ManifestVNext {
   platforms: PluginPlatform[];
   /** Process entrypoints relative to the plugin directory. */
   entry: PluginEntryPoints;
+  /** Explicitly declared renderer IPC channel allowlist for zero-preload plugins. */
+  ipcChannels?: PluginIpcChannelsSpec;
   /** Custom Electron protocol schemes merged pre-ready by the host. */
   schemes?: ManifestSchemeSpec[];
   /** Requested host capabilities / permissions. */
@@ -498,13 +509,17 @@ export interface SettingsPageRegistration {
   pageUrl?: string;
 }
 
-export interface RendererToolkitApi {
-  readonly pluginId: string;
+export interface RendererIpcBridge {
   invoke<TResult = unknown>(channel: string, ...args: unknown[]): Promise<TResult>;
   on(channel: string, listener: (...args: unknown[]) => void): EffectDisposer;
-  registerSettingsPage(page: SettingsPageRegistration): EffectDisposer;
-  getConfig<T = Record<string, unknown>>(): Promise<T>;
-  patchConfig<T = Record<string, unknown>>(partial: Partial<T>): Promise<T>;
+}
+
+export interface RendererToolkitApi extends RendererIpcBridge {
+  readonly pluginId?: string;
+  readonly ipc?: Readonly<RendererIpcBridge>;
+  registerSettingsPage?(page: SettingsPageRegistration): EffectDisposer;
+  getConfig?<T = Record<string, unknown>>(): Promise<T>;
+  patchConfig?<T = Record<string, unknown>>(partial: Partial<T>): Promise<T>;
 }
 
 export interface ElectronHostApi {
@@ -621,6 +636,7 @@ export interface PluginContext<TConfig extends Record<string, unknown> = Record<
   readonly electron: ElectronHostApi;
   readonly native: NativeKernelApi;
   readonly router: PluginRouter;
+  readonly lifecycleReason?: PluginLifecycleReason;
   isolate(accountId: string, uid?: string): AccountIsolateStore;
   effect(dispose: EffectDisposer): EffectDisposer;
   getMetrics(): WatchdogMetrics;

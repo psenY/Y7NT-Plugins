@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-31T13:09:05.780Z",
-  "releaseBaseUrl": "https://github.com/psenY/Y7NT-Plugins/releases/download/v1.0.0",
+  "generatedAt": "2026-12-31T14:13:19.551Z",
+  "releaseBaseUrl": "https://github.com/psenY/Y7NT-Plugins/releases/download/v1.1.0",
   "plugins": [
     {
       "id": "y7nt-anti-recall",
       "name": "防撤回",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "description": "官方仓库仅本地防撤回插件：内置有界 O(1) LRU 缓存、惰性 TTL 清理、会话排除列表、可选原子 JSON 持久化与可搜索撤回记录面板。",
       "author": "psenY",
       "license": "MIT",
@@ -22,14 +22,14 @@
       "replaces": [
         "anti_recall"
       ],
-      "zipUrl": "https://github.com/psenY/Y7NT-Plugins/releases/download/v1.0.0/y7nt-anti-recall-1.0.0.zip",
-      "sha256": "8fa37a73a8c84ca84c49a04459989c5aa451936eb60d3e17b57b466b05dfd718",
-      "sizeBytes": 59844
+      "zipUrl": "https://github.com/psenY/Y7NT-Plugins/releases/download/v1.1.0/y7nt-anti-recall-1.1.0.zip",
+      "sha256": "394d211ac18db4d67c1ddc03fb4d63dd8dac37c06269c55a3a02211f654e4826",
+      "sizeBytes": 60211
     },
     {
       "id": "y7nt-bot-onebot11",
       "name": "OneBot v11",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "description": "官方仓库首选 OneBot v11 协议插件，内置 HTTP API、正向 WebSocket、反向 WebSocket 与 HMAC-SHA1 Webhook（MIT 洁净室实现）。",
       "author": "Y7NT Contributors",
       "license": "MIT",
@@ -49,14 +49,14 @@
       "replaces": [
         "OneBotApi-JS"
       ],
-      "zipUrl": "https://github.com/psenY/Y7NT-Plugins/releases/download/v1.0.0/y7nt-bot-onebot11-1.0.0.zip",
-      "sha256": "6fa4ab81fe79457b885971b6f5f0632a5d8f713877d35fff6d4c95a54103c3f3",
-      "sizeBytes": 117125
+      "zipUrl": "https://github.com/psenY/Y7NT-Plugins/releases/download/v1.1.0/y7nt-bot-onebot11-1.1.0.zip",
+      "sha256": "e03fdcf61ec57d4d1603dbfe86ff9722429abbf459b3e41fe81b1daed8e11aab",
+      "sizeBytes": 117560
     },
     {
       "id": "y7nt-devtools",
       "name": "调试与性能面板",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "description": "官方仓库标准权限调试与性能面板：按需定向 IPC 抓包、性能瀑布流视图与强制脱敏诊断导出。",
       "author": "Y7NT Contributors",
       "license": "MIT",
@@ -73,14 +73,14 @@
         "chii_devtools",
         "ll-perf-probe"
       ],
-      "zipUrl": "https://github.com/psenY/Y7NT-Plugins/releases/download/v1.0.0/y7nt-devtools-1.0.0.zip",
-      "sha256": "1c5a90321c8651681d6c96a53eb316429f57555dc1934cb9c462e7cd56c62e37",
-      "sizeBytes": 76994
+      "zipUrl": "https://github.com/psenY/Y7NT-Plugins/releases/download/v1.1.0/y7nt-devtools-1.1.0.zip",
+      "sha256": "54d723f465876af474d8e77b7b3f5a12f1db321e4b2c89e977dea85dabf1441d",
+      "sizeBytes": 76870
     },
     {
       "id": "y7nt-essentials",
       "name": "日常增强套件",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "description": "官方仓库日常增强套件：直链跳转、窗口置顶、防 XSS Markdown 渲染、可选界面精简、演示隐私模糊模式与静默更新提示抑制。",
       "author": "psenY",
       "license": "MIT",
@@ -103,14 +103,14 @@
         "markdown_it",
         "DemoMode"
       ],
-      "zipUrl": "https://github.com/psenY/Y7NT-Plugins/releases/download/v1.0.0/y7nt-essentials-1.0.0.zip",
-      "sha256": "33521fcab35afe7aa001acbe3da98bb0f49753695bacd778ed1284396939514b",
-      "sizeBytes": 65128
+      "zipUrl": "https://github.com/psenY/Y7NT-Plugins/releases/download/v1.1.0/y7nt-essentials-1.1.0.zip",
+      "sha256": "7f7797b8753791f4ad3d408870bd31faa8d61a3944df4d56f0522e8fe9bac484",
+      "sizeBytes": 60852
     },
     {
       "id": "y7nt-style-studio",
       "name": "样式工坊",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "description": "官方仓库标准权限样式工坊：CSS 片段热重载、字体与强调色定制、本地壁纸层与一键安全重置。",
       "author": "Y7NT Contributors",
       "license": "MIT",
@@ -128,14 +128,14 @@
         "telegram_theme",
         "mspring_theme"
       ],
-      "zipUrl": "https://github.com/psenY/Y7NT-Plugins/releases/download/v1.0.0/y7nt-style-studio-1.0.0.zip",
-      "sha256": "f69d0f95f8cb57d1b39bb3f2b2289ba5bfb7ff026d8943e657d40446882a9e93",
-      "sizeBytes": 73337
+      "zipUrl": "https://github.com/psenY/Y7NT-Plugins/releases/download/v1.1.0/y7nt-style-studio-1.1.0.zip",
+      "sha256": "c3fc2eab5be5d2a0c7fabe5978f81f5c4a56441af7c1ecd353b3d9a4c92993c1",
+      "sizeBytes": 73060
     },
     {
       "id": "y7nt-utilities",
       "name": "效率工具箱",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "description": "官方仓库按需效率工具箱：100% 本地二维码识别（BarcodeDetector）、可选按需划词翻译（OpenAI 兼容 / DeepL / 自定义 HTTPS）与图片/表情包原子快捷保存，零后台任务。",
       "author": "psenY",
       "license": "MIT",
@@ -153,9 +153,9 @@
         "deepl_plugin",
         "translate"
       ],
-      "zipUrl": "https://github.com/psenY/Y7NT-Plugins/releases/download/v1.0.0/y7nt-utilities-1.0.0.zip",
-      "sha256": "1ce05383279838606ccf28b9124239e242bbb1599e54ee9250acd4054ac13897",
-      "sizeBytes": 65893
+      "zipUrl": "https://github.com/psenY/Y7NT-Plugins/releases/download/v1.1.0/y7nt-utilities-1.1.0.zip",
+      "sha256": "63f0081918e82dd8c498cc69944c2a461d099ecd4f8975cc642a28d25d6f075e",
+      "sizeBytes": 64229
     }
   ]
 }

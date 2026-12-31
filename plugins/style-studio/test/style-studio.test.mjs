@@ -20,7 +20,6 @@ const SRC_DIR = join(PLUGIN_DIR, "src");
 
 let workDir;
 let mainMod;
-let preloadMod;
 let rendererMod;
 
 async function bundleForTest(entryFile, outFile, platform, format = "esm") {
@@ -41,7 +40,6 @@ before(async () => {
   workDir = mkdtempSync(join(tmpdir(), "y7nt-style-studio-test-"));
   const buildDir = join(workDir, "bundles");
   mainMod = await bundleForTest(join(SRC_DIR, "main.ts"), join(buildDir, "main.mjs"), "node", "esm");
-  preloadMod = await bundleForTest(join(SRC_DIR, "preload.ts"), join(buildDir, "preload.mjs"), "node", "esm");
   rendererMod = await bundleForTest(join(SRC_DIR, "renderer.ts"), join(buildDir, "renderer.mjs"), "browser", "esm");
 });
 
@@ -397,7 +395,7 @@ describe("manifest & Tier 0 SAFE compliance", () => {
     const manifest = JSON.parse(readFileSync(join(PLUGIN_DIR, "manifest.json"), "utf8"));
     assert.equal(manifest.manifestVersion, 2);
     assert.equal(manifest.id, "y7nt-style-studio");
-    assert.equal(manifest.version, "1.0.0");
+    assert.equal(manifest.version, "1.1.0");
     assert.equal(manifest.license, "MIT");
     assert.equal(manifest.securityProfile, "safe");
     assert.equal(manifest.category, "theme");
@@ -410,8 +408,20 @@ describe("manifest & Tier 0 SAFE compliance", () => {
     ]);
     assert.deepEqual(manifest.entry, {
       main: "./dist/main.cjs",
-      preload: "./dist/preload.cjs",
       renderer: "./dist/renderer.mjs",
+    });
+    assert.equal(existsSync(join(SRC_DIR, "preload.ts")), false);
+    assert.deepEqual(manifest.ipcChannels, {
+      invoke: [
+        "y7nt-style-studio:getState",
+        "y7nt-style-studio:saveSnippet",
+        "y7nt-style-studio:deleteSnippet",
+        "y7nt-style-studio:setSnippetEnabled",
+        "y7nt-style-studio:reorderSnippets",
+        "y7nt-style-studio:updateConfig",
+        "y7nt-style-studio:resetStyles",
+      ],
+      events: ["y7nt-style-studio:stylesUpdated"],
     });
 
     const schema = manifest.configSchema;
@@ -752,26 +762,33 @@ describe("main lifecycle, IPC handlers, preload bridge & renderer UI", () => {
     assert.equal(env.windowListenerCount(), 0);
   });
 
-  it("exposes frozen preload bridge invoking exact async channels", async () => {
+  it("exposes frozen toolkit bridge and clears snippet/UI styles and globals on deactivate", async () => {
     const calls = [];
     const listeners = new Map();
-    const fakeIpc = {
+    const toolkit = {
       invoke: async (channel, ...args) => {
         calls.push({ channel, args });
+        if (channel === mainMod.STYLE_STUDIO_IPC_CHANNELS.getState) {
+          return {
+            config: { ...mainMod.DEFAULT_STYLE_CONFIG },
+            snippets: [],
+            snippetContents: {},
+            styles: [
+              { id: "y7nt-style-studio:vars", css: ":root { --y7nt-font-size: 15px; }", source: "vars" },
+            ],
+            warnings: [],
+            reset: false,
+          };
+        }
         return { ok: true };
       },
-      on: (channel, fn) => listeners.set(channel, fn),
-      removeListener: (channel) => listeners.delete(channel),
-    };
-    const exposed = {};
-    const fakeBridge = {
-      exposeInMainWorld: (key, api) => {
-        exposed[key] = api;
+      on: (channel, fn) => {
+        listeners.set(channel, fn);
+        return () => listeners.delete(channel);
       },
     };
 
-    const api = preloadMod.attachPreloadBridge(fakeIpc, fakeBridge);
-    assert.equal(exposed.y7ntStyleStudio, api);
+    const api = rendererMod.createBridgeFromToolkit(toolkit);
     assert.equal(Object.isFrozen(api), true);
 
     await api.saveSnippet("a.css", ".a{}");
@@ -788,6 +805,35 @@ describe("main lifecycle, IPC handlers, preload bridge & renderer UI", () => {
         mainMod.STYLE_STUDIO_IPC_CHANNELS.resetStyles,
       ],
     );
+
+    const { doc, win } = createFakeDom();
+    const prevDoc = globalThis.document;
+    const prevWin = globalThis.window;
+    globalThis.document = doc;
+    globalThis.window = win;
+    try {
+      const ac = new AbortController();
+      rendererMod.activate(toolkit, { signal: ac.signal });
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(typeof win.__y7ntStyleStudioMount, "function");
+      assert.equal(typeof win.__y7ntStyleStudioDispose, "function");
+      assert.equal(doc.head.querySelectorAll('style[data-y7nt-plugin="y7nt-style-studio"]').length, 1);
+
+      const container = doc.createElement("div");
+      doc.body.appendChild(container);
+      win.__y7ntStyleStudioMount(container);
+      assert.equal(doc.head.querySelectorAll('style[data-y7nt-plugin="y7nt-style-studio"]').length, 2);
+
+      rendererMod.deactivate();
+      assert.equal(doc.head.querySelectorAll('style[data-y7nt-plugin="y7nt-style-studio"]').length, 0);
+      assert.equal(doc.head.querySelectorAll("style[data-y7nt-style]").length, 0);
+      assert.equal(win.__y7ntStyleStudioMount, undefined);
+      assert.equal(win.__y7ntStyleStudioDispose, undefined);
+      assert.equal(listeners.size, 0);
+    } finally {
+      globalThis.document = prevDoc;
+      globalThis.window = prevWin;
+    }
   });
 
   it("injects/updates/removes <style data-y7nt-style>, handles Ctrl+Shift+R, and mounts safe UI", async () => {

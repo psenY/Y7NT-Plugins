@@ -71,6 +71,7 @@ export function isDemoPrivacyHotkey(ev: KeyEventLike): boolean {
 function injectStyleElement(doc: Document, id: string, css: string): Element | null {
   const existing = doc.getElementById(id);
   if (existing) {
+    existing.setAttribute("data-y7nt-plugin", "y7nt-essentials");
     existing.textContent = css;
     return existing;
   }
@@ -79,6 +80,7 @@ function injectStyleElement(doc: Document, id: string, css: string): Element | n
   }
   const el = doc.createElement("style");
   el.setAttribute("id", id);
+  el.setAttribute("data-y7nt-plugin", "y7nt-essentials");
   el.textContent = css;
   doc.head.appendChild(el);
   return el;

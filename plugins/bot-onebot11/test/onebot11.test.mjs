@@ -1230,3 +1230,90 @@ test("Wave 2 fixes: getBuddyListV2 fallback, UixConvert, non-zero native result,
   events.dispose();
   void origClose;
 });
+
+test("bot-onebot11: closes Forward WS and Reverse WS with RFC 6455 1012 on lifecycleReason reload", async () => {
+  const mock = createMockContext({
+    config: {
+      enableHttp: false,
+      enableWs: true,
+      accessToken: "",
+      reverseWsUrls: ["ws://127.0.0.1:9999/ws"],
+    },
+  });
+  const dispatcher = new onebot.ActionDispatcher({
+    ctx: mock.ctx,
+    cache: new onebot.PeerIdCache(),
+    getConfig: () => mock.ctx.config.get(),
+    getSelfInfo: () => ({ userId: 10001, nickname: "Bot" }),
+    version: "1.0.0",
+  });
+
+  const reverseClosed = [];
+  const fakeReverseWsCtor = class FakeReverseWs {
+    constructor() {
+      this.readyState = 1;
+      this.bufferedAmount = 0;
+    }
+    send() {}
+    close(code, reason) {
+      reverseClosed.push({ code, reason });
+    }
+    addEventListener() {}
+    removeEventListener() {}
+  };
+
+  const forwardConn = createMockWsConn({ headers: {} });
+  const transports = new onebot.TransportManager({
+    ctx: mock.ctx,
+    dispatcher,
+    getConfig: () => mock.ctx.config.get(),
+    getSelfInfo: () => ({ userId: 10001, nickname: "Bot" }),
+    webSocketCtor: fakeReverseWsCtor,
+  });
+
+  transports.applyConfig();
+  mock.wsRoutes.get("/ws").handler(forwardConn);
+
+  // Reload reason -> 1012 Service Restart for both forward and reverse WS
+  mock.ctx.lifecycleReason = "reload";
+  transports.dispose();
+  assert.deepEqual(forwardConn.closed, { code: 1012, reason: "Service Restart" });
+  assert.deepEqual(reverseClosed, [{ code: 1012, reason: "Service Restart" }]);
+
+  // Normal disable/shutdown -> 1001 forward, 1000 reverse
+  const mock2 = createMockContext({
+    config: {
+      enableHttp: false,
+      enableWs: true,
+      accessToken: "",
+      reverseWsUrls: ["ws://127.0.0.1:9999/ws"],
+    },
+  });
+  const reverseClosed2 = [];
+  const fakeReverseWsCtor2 = class FakeReverseWs2 {
+    constructor() {
+      this.readyState = 1;
+      this.bufferedAmount = 0;
+    }
+    send() {}
+    close(code, reason) {
+      reverseClosed2.push({ code, reason });
+    }
+    addEventListener() {}
+    removeEventListener() {}
+  };
+  const forwardConn2 = createMockWsConn({ headers: {} });
+  const transports2 = new onebot.TransportManager({
+    ctx: mock2.ctx,
+    dispatcher,
+    getConfig: () => mock2.ctx.config.get(),
+    getSelfInfo: () => ({ userId: 10001, nickname: "Bot" }),
+    webSocketCtor: fakeReverseWsCtor2,
+  });
+  transports2.applyConfig();
+  mock2.wsRoutes.get("/ws").handler(forwardConn2);
+  mock2.ctx.lifecycleReason = "disable";
+  transports2.dispose();
+  assert.deepEqual(forwardConn2.closed, { code: 1001, reason: "plugin deactivated" });
+  assert.deepEqual(reverseClosed2, [{ code: 1000, reason: "plugin teardown" }]);
+});

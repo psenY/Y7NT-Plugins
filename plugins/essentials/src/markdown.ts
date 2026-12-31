@@ -655,9 +655,13 @@ export function attachMarkdownObserver(
     (typeof MutationObserver === "function" ? MutationObserver : undefined);
 
   let styleEl: Element | null = null;
-  if (doc.head && !doc.getElementById(MARKDOWN_STYLE_ID)) {
+  const existingStyle = doc.getElementById(MARKDOWN_STYLE_ID);
+  if (existingStyle) {
+    existingStyle.setAttribute("data-y7nt-plugin", "y7nt-essentials");
+  } else if (doc.head) {
     styleEl = doc.createElement("style");
     styleEl.setAttribute("id", MARKDOWN_STYLE_ID);
+    styleEl.setAttribute("data-y7nt-plugin", "y7nt-essentials");
     styleEl.textContent = buildMarkdownCss();
     doc.head.appendChild(styleEl);
   }

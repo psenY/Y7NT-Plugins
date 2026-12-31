@@ -167,6 +167,9 @@ export function activate(ctx: PluginContext<AntiRecallConfig>): void {
   // Optional ipcMain handlers when running in Electron main process
   const ipcMain = getOptionalIpcMain();
   if (ipcMain && typeof ipcMain.handle === "function") {
+    ipcMain.removeHandler?.(IPC_UI_CHANNELS.getState);
+    ipcMain.removeHandler?.(IPC_UI_CHANNELS.getHistory);
+    ipcMain.removeHandler?.(IPC_UI_CHANNELS.clearHistory);
     ipcMain.handle(IPC_UI_CHANNELS.getState, () => serviceApi.getState());
     ipcMain.handle(IPC_UI_CHANNELS.getHistory, (_event, query) => {
       const safeQuery =

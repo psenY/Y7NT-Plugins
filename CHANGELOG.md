@@ -4,6 +4,24 @@
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-31
+
+面向 Y7NT **`v1.1.0` 插件热重载正式版**：全部 5 款 GUI 插件完成**零预加载（Zero-Preload）HMR 迁移**（精简 **`26,857 B` / `26.23 KiB`** 的 `dist/preload.cjs`），`y7nt-bot-onebot11` 接入 RFC 6455 **`1012 Service Restart`** 优雅重载关闭码。
+
+### Changed
+- **全面移除 5 款 GUI 插件的 `src/preload.ts` 与 `entry.preload`（累计源码 `-19,511 B` / `-564` 行，产物 `dist/preload.cjs` `-26,857 B` / `-26.23 KiB`）：**
+  - `y7nt-anti-recall`：移除 `src/preload.ts`（`3,070 B`）与 `dist/preload.cjs`（`2,906 B`）；声明 `ipcChannels`（`3` invoke / `2` events）；迁移至具名 `activate(toolkit, { signal })` / `deactivate()`、`data-y7nt-plugin="y7nt-anti-recall"` 与防御式 `ipcMain.removeHandler`。
+  - `y7nt-devtools`：移除 `src/preload.ts`（`3,949 B`）与 `dist/preload.cjs`（`4,421 B`）；声明 `ipcChannels`（`10` invoke / `0` events）；移除模块导入期自动挂载，迁移至具名 `activate` / `deactivate()`、`data-y7nt-plugin="y7nt-devtools"` 与防御式 `ipcMain.removeHandler`。
+  - `y7nt-essentials`：移除 `src/preload.ts`（`3,598 B`）与 `dist/preload.cjs`（`7,641 B`）；声明 `ipcChannels`（`4` invoke / `1` event）；接入 `options?.signal?.aborted` 检查、3 个样式标签 `data-y7nt-plugin="y7nt-essentials"` 与 LIFO 清理。
+  - `y7nt-style-studio`：移除 `src/preload.ts`（`4,028 B`）与 `dist/preload.cjs`（`4,483 B`）；声明 `ipcChannels`（`7` invoke / `1` event）；移除模块导入期自动挂载，迁移至 `data-y7nt-plugin="y7nt-style-studio"`、完整清空样式与 `window.__y7ntStyleStudio*` 全局变量，并加防御式 `ipcMain.removeHandler`。
+  - `y7nt-utilities`：移除 `src/preload.ts`（`4,866 B`）与 `dist/preload.cjs`（`7,406 B`）；声明 `ipcChannels`（`4` invoke / `1` event）；接入本地 `createBridgeFromToolkit` 与异步 `AbortSignal` 取消守卫。
+- **`y7nt-bot-onebot11` RFC 6455 重载关闭码：** `TransportManager.dispose()` 与 `src/main.ts` 读取 `ctx.lifecycleReason`；在 `"reload"` 时对正向与反向 WebSocket 发送 **`1012` / `"Service Restart"`**，正常禁用/关机保持 **`1001` / `"plugin deactivated"`** 与 **`1000` / `"plugin teardown"`**。
+- **构建与共享类型更新：** `shared/y7nt-types.ts` 新增 `PluginIpcChannelsSpec`、`PluginLifecycleReason`、`ManifestVNext.ipcChannels?`、`PluginContext.lifecycleReason?` 与 `RendererIpcBridge`；`scripts/build.mjs` 移除 `preload` 候选入口。
+
+### Verified
+- `npm run typecheck`、`npm run build`、`npm test`（**91/91 通过**，`28` 套件，`0` 失败，`937 ms`）及 `npm run verify:registry`（全部 6 个归档 SHA-256 校验通过）。
+- 与 Y7NT `v1.1.0` 宿主跨仓库联调通过：**301/301** 宿主测试、**9/9** 50 周期浸泡泄漏门禁及 **`39.1 ms`** 6 插件批量热重载。
+
 ## [1.0.0] - 2026-12-31
 
 面向 Y7NT **`v1.0.0`** 的首个正式发布版本：完成全部 6 款官方插件的 QQNT **`9.9.33`** 兼容性加固、安全防护升级、深浅色主题适配、全局合规扫描增强及开源协作模板补齐。
